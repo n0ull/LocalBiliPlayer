@@ -3,6 +3,9 @@ package com.n0ull140.localbiliplayer.cache
 import android.content.Context
 import android.net.Uri
 import com.n0ull140.localbiliplayer.model.VideoItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 缓存扫描结果。 */
 sealed interface ScanResult {
@@ -37,12 +40,24 @@ class CacheRepository(
         prefs.edit().remove(KEY_TREE_URI).apply()
     }
 
-    suspend fun scan(): ScanResult {
-        val uri = savedTreeUri() ?: return ScanResult.NoPermission
-        return try {
+    internal fun hasReadAccess(uri: Uri): Boolean = try {
+        context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+    } catch (_: SecurityException) {
+        false
+    }
+
+    suspend fun scan(uri: Uri? = savedTreeUri()): ScanResult = withContext(Dispatchers.IO) {
+        if (uri == null) return@withContext ScanResult.NoPermission
+        try {
+            if (!hasReadAccess(uri)) return@withContext ScanResult.NoPermission
+
             val start = System.currentTimeMillis()
             val videos = SafCacheSource(context, uri).listVideos()
             ScanResult.Success(videos, System.currentTimeMillis() - start)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SecurityException) {
+            ScanResult.NoPermission
         } catch (e: Exception) {
             ScanResult.Error(e.message ?: "扫描失败")
         }

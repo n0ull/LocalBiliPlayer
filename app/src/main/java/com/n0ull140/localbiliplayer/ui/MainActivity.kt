@@ -1,9 +1,12 @@
 package com.n0ull140.localbiliplayer.ui
 
 import android.content.pm.ActivityInfo
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -11,10 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalContext
 import com.n0ull140.localbiliplayer.cache.CacheRepository
+import com.n0ull140.localbiliplayer.cache.ScanResultStore
 import com.n0ull140.localbiliplayer.model.VideoItem
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 
@@ -28,11 +33,9 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // edge-to-edge：内容始终铺满，系统栏只覆盖在上层，避免显隐时画面尺寸跳变
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        // 系统栏透明，视频延伸到状态栏后面（避免黑边）
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        val lightBars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = lightBars, navigationBarStyle = lightBars)
+        window.isNavigationBarContrastEnforced = true
         // 主页固定竖屏；播放页自行控制方向，退出时恢复
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val repository = CacheRepository(applicationContext)
@@ -51,11 +54,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNav(repository: CacheRepository, playerSettings: PlayerSettings) {
     var screen by remember { mutableStateOf<Screen>(Screen.List) }
-    val listState = remember { ListState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val listState = remember(repository, context, scope) {
+        ListState(repository, ScanResultStore(context), scope)
+    }
     when (val current = screen) {
         Screen.List -> ListScreen(
             state = listState,
-            repository = repository,
             onOpenSettings = { screen = Screen.Settings },
             onOpenVideo = { screen = Screen.Player(it) },
         )

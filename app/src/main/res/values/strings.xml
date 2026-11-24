@@ -1,3 +1,27 @@
 <resources>
     <string name="app_name">Local Bili Player</string>
+    <string name="library_title">本地缓存</string>
+    <string name="library_settings">设置</string>
+    <string name="library_refresh">刷新缓存列表</string>
+    <string name="library_video_count">%1$d 个视频</string>
+    <string name="library_latest_first">最近下载优先</string>
+    <string name="library_directory_needed">需要授权缓存目录</string>
+    <string name="library_directory_hint">在设置 → 验证 / 缓存扫描中授权目录。</string>
+    <string name="library_loading_results">正在读取上次的缓存列表</string>
+    <string name="library_scan_needed">还没有缓存列表</string>
+    <string name="library_first_scan_hint">扫描已授权的目录，即可查看缓存视频。</string>
+    <string name="library_scan_now">扫描缓存</string>
+    <string name="library_scanning">正在扫描缓存</string>
+    <string name="library_empty">暂无缓存视频</string>
+    <string name="library_empty_hint">下载 B 站视频后，或在设置中更换缓存目录后，可重新扫描。</string>
+    <string name="library_scan_failed">扫描失败</string>
+    <string name="library_scan_failed_hint">请检查设置中的缓存目录，或重试扫描。</string>
+    <string name="library_cached_results">扫描失败，当前显示上次的结果。</string>
+    <string name="library_rescan">重新扫描</string>
+    <string name="library_retry">重试</string>
+    <string name="library_play_video">播放视频</string>
+    <string name="library_untitled_video">未命名视频</string>
+    <string name="player_play_description">播放</string>
+    <string name="player_media_settings_description">媒体设置</string>
+    <string name="player_speed">倍速 %1$s</string>
 </resources>

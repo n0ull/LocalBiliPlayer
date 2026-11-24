@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 扫描结果的本地缓存：启动先展示上次结果，后台静默刷新。
+ * 保存手动扫描的结果，供首页打开时读取。
  * 来源目录（SAF tree uri）变化时缓存自动失效。
  */
 class ScanResultStore(private val context: Context) {

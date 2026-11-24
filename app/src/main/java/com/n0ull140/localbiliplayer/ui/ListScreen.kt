@@ -1,129 +1,180 @@
 package com.n0ull140.localbiliplayer.ui
 
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.n0ull140.localbiliplayer.cache.CacheRepository
-import com.n0ull140.localbiliplayer.cache.ScanResult
-import com.n0ull140.localbiliplayer.cache.ScanResultStore
+import com.n0ull140.localbiliplayer.R
 import com.n0ull140.localbiliplayer.model.VideoItem
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/**
- * 切换页面时保留扫描结果和列表滚动位置。
- */
-class ListState {
-    val scrollState = LazyListState()
-    var items by mutableStateOf<List<VideoItem>>(emptyList())
-    var scanning by mutableStateOf(false)
-    var message by mutableStateOf<String?>(null)
-    var initialized = false
-}
-
-/**
- * 列表页：启动扫描 + 下拉刷新，按下载时间倒序展示。
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListScreen(
+internal fun ListScreen(
     state: ListState,
-    repository: CacheRepository,
     onOpenSettings: () -> Unit,
     onOpenVideo: (VideoItem) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val store = remember { ScanResultStore(context) }
+    LaunchedEffect(state) { state.showSavedDirectory() }
 
-    suspend fun refresh() {
-        state.scanning = true
-        state.message = null
-        when (val result = repository.scan()) {
-            is ScanResult.Success -> {
-                val sorted = result.videos.sortedByDescending { it.timeCreateStamp }
-                state.items = sorted
-                repository.savedTreeUri()?.let { store.save(it, sorted) }
-            }
-            is ScanResult.NoPermission -> state.message = "未授权缓存目录，请在设置里授权"
-            is ScanResult.Error -> state.message = result.message
-        }
-        state.scanning = false
-    }
-
-    LaunchedEffect(Unit) {
-        if (state.initialized) return@LaunchedEffect
-        state.initialized = true
-        // 先展示上次缓存（IO 线程解析），再后台刷新
-        repository.savedTreeUri()?.let { source ->
-            state.items = withContext(Dispatchers.IO) { store.load(source) } ?: emptyList()
-        }
-        refresh()
-    }
-
+    val hasVideos = state.items.isNotEmpty()
+    val isScanning = state.status == LibraryStatus.SCANNING
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("LocalBiliPlayer") },
+                title = {
+                    Text(
+                        stringResource(R.string.library_title),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
                 actions = {
+                    if (hasVideos) {
+                        IconButton(onClick = state::refresh, enabled = !isScanning) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.library_refresh))
+                        }
+                    }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.library_settings))
                     }
                 },
             )
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.scanning,
-            onRefresh = { scope.launch { refresh() } },
-            modifier = Modifier.padding(padding).fillMaxSize(),
+        if (hasVideos) {
+            val layoutDirection = LocalLayoutDirection.current
+            LibraryVideos(
+                state,
+                onOpenVideo,
+                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+                modifier = Modifier.padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                ),
+            )
+        } else {
+            LibraryEmptyState(state.status, onRefresh = state::refresh, modifier = Modifier.padding(padding))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryVideos(
+    state: ListState,
+    onOpenVideo: (VideoItem) -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.items.isEmpty() && !state.scanning) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(state.message ?: "暂无缓存")
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize(), state = state.scrollState) {
-                    items(state.items, key = { "${it.aid}_${it.cid}" }) { item ->
-                        VideoRow(item, onClick = { onOpenVideo(item) })
+            Text(
+                stringResource(R.string.library_video_count, state.items.size),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                stringResource(R.string.library_latest_first),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (state.status == LibraryStatus.SCAN_FAILED) {
+            Text(
+                stringResource(R.string.library_cached_results),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+        HorizontalDivider()
+        PullToRefreshBox(
+            isRefreshing = state.status == LibraryStatus.SCANNING,
+            onRefresh = state::refresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding),
+                state = state.scrollState,
+                contentPadding = contentPadding,
+            ) {
+                itemsIndexed(
+                    items = state.items,
+                    key = { _, item -> item.key },
+                    contentType = { _, _ -> "video" },
+                ) { index, item ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        )
                     }
+                    VideoRow(item, onClick = { onOpenVideo(item.video) })
                 }
             }
         }
@@ -131,51 +182,150 @@ fun ListScreen(
 }
 
 @Composable
-private fun VideoRow(item: VideoItem, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = item.coverUri,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.width(160.dp).height(90.dp).clip(RoundedCornerShape(6.dp)),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    item.qualityLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(item.ownerName, style = MaterialTheme.typography.labelSmall)
+private fun LibraryEmptyState(status: LibraryStatus, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+    val (title, hint) = when (status) {
+        LibraryStatus.NEEDS_DIRECTORY -> R.string.library_directory_needed to R.string.library_directory_hint
+        LibraryStatus.LOADING_RESULTS -> R.string.library_loading_results to null
+        LibraryStatus.NEEDS_SCAN -> R.string.library_scan_needed to R.string.library_first_scan_hint
+        LibraryStatus.SCANNING -> R.string.library_scanning to null
+        LibraryStatus.READY -> R.string.library_empty to R.string.library_empty_hint
+        LibraryStatus.SCAN_FAILED -> R.string.library_scan_failed to R.string.library_scan_failed_hint
+    }
+    val scanAction = when (status) {
+        LibraryStatus.NEEDS_SCAN -> R.string.library_scan_now
+        LibraryStatus.READY -> R.string.library_rescan
+        LibraryStatus.SCAN_FAILED -> R.string.library_retry
+        else -> null
+    }
+    val isLoading = status == LibraryStatus.LOADING_RESULTS || status == LibraryStatus.SCANNING
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(64.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    } else {
+                        val icon = if (status == LibraryStatus.READY) Icons.Default.PlayArrow else Icons.Default.Info
+                        Icon(icon, contentDescription = null, modifier = Modifier.size(30.dp))
+                    }
+                }
             }
-            Text(formatDuration(item.durationMs), style = MaterialTheme.typography.labelSmall)
+            Text(
+                stringResource(title),
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            if (hint != null) {
+                Text(
+                    stringResource(hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (scanAction != null) {
+                Button(onClick = onRefresh) {
+                    Text(stringResource(scanAction))
+                }
+            }
         }
     }
 }
 
-private fun formatDuration(ms: Long): String {
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%d:%02d".format(minutes, seconds)
+@Composable
+private fun VideoRow(item: VideoListItem, onClick: () -> Unit) {
+    val video = item.video
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                onClickLabel = stringResource(R.string.library_play_video),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VideoCover(video.coverUri, item.durationText)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                video.title.ifBlank { stringResource(R.string.library_untitled_video) },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (video.qualityLabel.isNotBlank()) {
+                    Text(
+                        video.qualityLabel,
+                        modifier = Modifier
+                            .widthIn(max = 68.dp)
+                            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (video.ownerName.isNotBlank()) {
+                    Text(
+                        video.ownerName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoCover(coverUri: Uri?, durationText: String?) {
+    Box(
+        modifier = Modifier
+            .width(136.dp)
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        AsyncImage(
+            model = coverUri,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        if (durationText != null) {
+            Text(
+                durationText,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color(0xD9000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
     }
 }

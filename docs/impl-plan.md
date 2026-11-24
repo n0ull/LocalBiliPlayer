@@ -55,7 +55,7 @@ com.n0ull140.localbiliplayer
 
 ### 阶段 2 — 列表 UI
 - `ListScreen`：RecyclerView 等价物（LazyColumn）；条目 = 封面（Coil）+ 标题 + UP + 时长 + 画质角标；按下载时间倒序。
-- 启动扫描 + 下拉刷新；加载中是进度条，空/错是提示。
+- 打开首页时读取上次的结果，扫描由首页的刷新操作或首次扫描按钮触发。加载、空目录和错误有对应提示。
 - **验证**：列表滚动流畅、封面显示、下拉刷新可用。
 
 ### 阶段 3 — 播放（player + 播放页）
@@ -69,7 +69,7 @@ com.n0ull140.localbiliplayer
 - **已知限制（写入文档）**：Android 13 起 SAF 子目录授权失效时，本版不支持读取 B站缓存；用户可手动把缓存复制到公共目录再播。
 - **状态**：代码不实现；如未来需要，按 Shizuku 官方 UserService 方案再做。
 
-### 阶段 5 — 收尾 ✅ 已完成：`ScanResultStore` 把扫描结果存 App 私有 JSON（带来源 URI 校验）；列表启动先展示缓存、后台静默刷新。
+### 阶段 5 — 收尾 ✅ 已完成：`ScanResultStore` 把扫描结果存 App 私有 JSON（带来源 URI 校验），供首页启动时读取。
 - **验证**：首次扫描写入缓存后 `force-stop` 重启，列表**秒开**（不再等待 17.8s）。
 - **清理**：XML 主题改走 appcompat（`Theme.AppCompat.DayNight.NoActionBar`），移除 `material` 依赖。
 - DRM：播放时检查（阶段 3 已实现）；列表不预标记。
