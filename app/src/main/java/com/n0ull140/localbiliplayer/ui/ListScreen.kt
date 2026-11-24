@@ -38,10 +38,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +77,9 @@ internal fun ListScreen(
     LaunchedEffect(state) { state.showSavedDirectory() }
 
     val hasVideos = state.items.isNotEmpty()
+    val hasFilter = state.filter.isActive
+    val showVideoList = state.status != LibraryStatus.NEEDS_DIRECTORY && (hasVideos || hasFilter)
+    var showFilters by remember(showVideoList) { mutableStateOf(false) }
     val isScanning = state.status == LibraryStatus.SCANNING
     Scaffold(
         topBar = {
@@ -85,7 +93,11 @@ internal fun ListScreen(
                     )
                 },
                 actions = {
-                    if (hasVideos) {
+                    if (showVideoList) {
+                        TextButton(onClick = { showFilters = true }) {
+                            val label = if (hasFilter) R.string.library_filter_active else R.string.library_filter
+                            Text(stringResource(label), maxLines = 1)
+                        }
                         IconButton(onClick = state::refresh, enabled = !isScanning) {
                             Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.library_refresh))
                         }
@@ -97,7 +109,7 @@ internal fun ListScreen(
             )
         },
     ) { padding ->
-        if (hasVideos) {
+        if (showVideoList) {
             val layoutDirection = LocalLayoutDirection.current
             LibraryVideos(
                 state,
@@ -113,6 +125,9 @@ internal fun ListScreen(
             LibraryEmptyState(state.status, onRefresh = state::refresh, modifier = Modifier.padding(padding))
         }
     }
+    if (showFilters && showVideoList) {
+        LibraryFilterDialog(state.filter, state.items, onChange = state::applyFilter, onDismiss = { showFilters = false })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -123,14 +138,20 @@ private fun LibraryVideos(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
+    val visibleItems = state.visibleItems
     Column(modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val count = if (state.filter.isActive) {
+                stringResource(R.string.library_filter_count, visibleItems.size, state.items.size)
+            } else {
+                stringResource(R.string.library_video_count, visibleItems.size)
+            }
             Text(
-                stringResource(R.string.library_video_count, state.items.size),
+                count,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelLarge,
             )
@@ -163,8 +184,26 @@ private fun LibraryVideos(
                 state = state.scrollState,
                 contentPadding = contentPadding,
             ) {
+                if (visibleItems.isEmpty()) {
+                    item(key = "no_matches") {
+                        Column(
+                            modifier = Modifier.fillParentMaxSize().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                stringResource(R.string.library_filter_no_matches),
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                            TextButton(onClick = { state.applyFilter(LibraryFilter.ALL) }) {
+                                Text(stringResource(R.string.library_filter_clear))
+                            }
+                        }
+                    }
+                }
                 itemsIndexed(
-                    items = state.items,
+                    items = visibleItems,
                     key = { _, item -> item.key },
                     contentType = { _, _ -> "video" },
                 ) { index, item ->

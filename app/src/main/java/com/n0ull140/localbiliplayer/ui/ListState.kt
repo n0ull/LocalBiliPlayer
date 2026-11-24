@@ -2,6 +2,7 @@ package com.n0ull140.localbiliplayer.ui
 
 import android.net.Uri
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +34,12 @@ internal class ListState(
     val scrollState = LazyListState()
     var items by mutableStateOf<List<VideoListItem>>(emptyList())
         private set
+    var filter by mutableStateOf(LibraryFilter.ALL)
+        private set
+    val visibleItems by derivedStateOf {
+        val currentFilter = filter
+        if (currentFilter.isActive) items.filter { currentFilter.matches(it.video) } else items
+    }
     var status by mutableStateOf(
         if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
     )
@@ -41,6 +48,12 @@ internal class ListState(
     private var directory: Uri? = null
     private var directoryJob: Job? = null
     private val resultLock = Mutex()
+
+    fun applyFilter(next: LibraryFilter) {
+        if (filter == next) return
+        filter = next
+        scrollState.requestScrollToItem(0)
+    }
 
     fun showSavedDirectory() {
         val savedDirectory = repository.savedTreeUri()
@@ -52,6 +65,7 @@ internal class ListState(
         if (directoryChanged) {
             directory = savedDirectory
             items = emptyList()
+            filter = LibraryFilter.ALL
             scrollState.requestScrollToItem(0)
         }
         if (savedDirectory == null) {
