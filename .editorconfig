@@ -1,0 +1,12 @@
+root = true
+
+# 保留核心规则（缩进、禁用通配符导入、空行、尾逗号等），
+# 关掉对可读性帮助有限、只会增加手工负担的严格格式规则。
+[*.{kt,kts}]
+ktlint_standard_class-signature = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_multiline-expression-wrapping = disabled
+ktlint_standard_no-empty-first-line-in-class-body = disabled
+ktlint_standard_blank-line-before-declaration = disabled
+ktlint_standard_chain-method-continuation = disabled
+ktlint_standard_function-naming = disabled
