@@ -193,7 +193,10 @@ fun PlayerScreen(
                         }
                         landscapeView
                     } else {
-                        PlayerView(ctx).apply { arrangePortraitControls() }
+                        PlayerView(ctx).apply {
+                            findViewById<View>(Media3UiR.id.exo_controls_background)?.background = null
+                            arrangePortraitControls()
+                        }
                     }
                     view.apply {
                         setControllerShowTimeoutMs(CONTROLS_TIMEOUT_MS)
