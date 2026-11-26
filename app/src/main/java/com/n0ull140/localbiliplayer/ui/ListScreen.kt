@@ -1,32 +1,44 @@
 package com.n0ull140.localbiliplayer.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,9 +58,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -65,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.n0ull140.localbiliplayer.R
 import com.n0ull140.localbiliplayer.model.VideoItem
+import kotlinx.coroutines.flow.drop
 
 @Composable
 internal fun ListScreen(
@@ -74,45 +92,114 @@ internal fun ListScreen(
 ) {
     LaunchedEffect(state) { state.showSavedDirectory() }
 
-    val hasVideos = state.items.isNotEmpty()
     val hasFilter = state.filter.isActive
-    val showVideoList = state.status != LibraryStatus.NEEDS_DIRECTORY && (hasVideos || hasFilter)
+    val canShowLibrary = state.status != LibraryStatus.NEEDS_DIRECTORY
+    val titleSearch = state.titleSearch
+    val searchIsOpen = titleSearch != null
+    val hasItemsOrCriteria = state.items.isNotEmpty() || hasFilter || searchIsOpen
+    val showVideoList = canShowLibrary && hasItemsOrCriteria
     var showFilters by remember(showVideoList) { mutableStateOf(false) }
+    var focusSearchOnOpen by remember(showVideoList) { mutableStateOf(false) }
+    var titleInputHasFocus by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val dismissSearchKeyboard = rememberDismissSearchKeyboard()
     val isScanning = state.status == LibraryStatus.SCANNING
+
+    fun finishTitleInput() {
+        focusSearchOnOpen = false
+        if (titleInputHasFocus) dismissSearchKeyboard()
+    }
+
+    fun closeSearch() {
+        finishTitleInput()
+        state.closeSearch()
+    }
+
+    BackHandler(enabled = showVideoList && searchIsOpen && !showFilters, onBack = ::closeSearch)
+    LaunchedEffect(titleSearch) {
+        if (titleSearch == null) return@LaunchedEffect
+        snapshotFlow { titleSearch.text.toString() }.drop(1).collect {
+            state.scrollState.requestScrollToItem(0)
+        }
+    }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        stringResource(R.string.library_title),
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            stringResource(R.string.library_title),
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    actions = {
+                        if (showVideoList) {
+                            IconButton(onClick = {
+                                if (searchIsOpen) {
+                                    closeSearch()
+                                } else {
+                                    focusSearchOnOpen = true
+                                    state.openSearch()
+                                }
+                            }) {
+                                val icon = if (searchIsOpen) Icons.Default.Close else Icons.Default.Search
+                                val label = if (searchIsOpen) R.string.library_search_close else R.string.library_search_hint
+                                Icon(icon, contentDescription = stringResource(label))
+                            }
+                            TextButton(onClick = {
+                                finishTitleInput()
+                                showFilters = true
+                            }) {
+                                val label = if (hasFilter) R.string.library_filter_active else R.string.library_filter
+                                Text(stringResource(label), maxLines = 1)
+                            }
+                            IconButton(onClick = state::refresh, enabled = !isScanning) {
+                                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.library_refresh))
+                            }
+                        }
+                        IconButton(onClick = {
+                            finishTitleInput()
+                            onOpenSettings()
+                        }) {
+                            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.library_settings))
+                        }
+                    },
+                )
+                if (showVideoList && titleSearch != null) {
+                    val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                    LibrarySearchField(
+                        titleSearch,
+                        label = R.string.library_search_hint,
+                        modifier = Modifier
+                            .windowInsetsPadding(horizontalInsets)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .focusRequester(searchFocusRequester)
+                            .onFocusChanged { titleInputHasFocus = it.hasFocus },
                     )
-                },
-                actions = {
-                    if (showVideoList) {
-                        TextButton(onClick = { showFilters = true }) {
-                            val label = if (hasFilter) R.string.library_filter_active else R.string.library_filter
-                            Text(stringResource(label), maxLines = 1)
-                        }
-                        IconButton(onClick = state::refresh, enabled = !isScanning) {
-                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.library_refresh))
-                        }
+                    LaunchedEffect(titleSearch) {
+                        if (!focusSearchOnOpen) return@LaunchedEffect
+                        // 让输入框先参与布局，再启动输入法。
+                        withFrameNanos { }
+                        if (!focusSearchOnOpen) return@LaunchedEffect
+                        focusSearchOnOpen = false
+                        searchFocusRequester.requestFocus()
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.library_settings))
-                    }
-                },
-            )
+                }
+            }
         },
     ) { padding ->
         if (showVideoList) {
             val layoutDirection = LocalLayoutDirection.current
             LibraryVideos(
                 state,
-                onOpenVideo,
-                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+                onOpenVideo = {
+                    finishTitleInput()
+                    onOpenVideo(it)
+                },
                 modifier = Modifier.padding(
                     start = padding.calculateStartPadding(layoutDirection),
                     top = padding.calculateTopPadding(),
@@ -132,17 +219,16 @@ internal fun ListScreen(
 private fun LibraryVideos(
     state: ListState,
     onOpenVideo: (VideoItem) -> Unit,
-    contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
     val visibleItems = state.visibleItems
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().imePadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val count = if (state.filter.isActive) {
+            val count = if (state.filter.isActive || state.hasSearchQuery) {
                 stringResource(R.string.library_filter_count, visibleItems.size, state.items.size)
             } else {
                 stringResource(R.string.library_video_count, visibleItems.size)
@@ -177,9 +263,8 @@ private fun LibraryVideos(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding),
+                modifier = Modifier.fillMaxSize(),
                 state = state.scrollState,
-                contentPadding = contentPadding,
             ) {
                 if (visibleItems.isEmpty()) {
                     item(key = "no_matches") {
@@ -193,8 +278,10 @@ private fun LibraryVideos(
                                 style = MaterialTheme.typography.titleMedium,
                                 textAlign = TextAlign.Center,
                             )
-                            TextButton(onClick = { state.applyFilter(LibraryFilter.ALL) }) {
-                                Text(stringResource(R.string.library_filter_clear))
+                            if (state.filter.isActive) {
+                                TextButton(onClick = { state.applyFilter(LibraryFilter.ALL) }) {
+                                    Text(stringResource(R.string.library_filter_clear))
+                                }
                             }
                         }
                     }
@@ -211,6 +298,10 @@ private fun LibraryVideos(
                         )
                     }
                     VideoRow(item, onClick = { onOpenVideo(item.video) })
+                }
+                item {
+                    val bottomInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                    Spacer(Modifier.windowInsetsBottomHeight(bottomInsets))
                 }
             }
         }

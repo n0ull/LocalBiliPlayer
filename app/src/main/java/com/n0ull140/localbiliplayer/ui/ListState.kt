@@ -2,10 +2,12 @@ package com.n0ull140.localbiliplayer.ui
 
 import android.net.Uri
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import com.n0ull140.localbiliplayer.cache.CacheRepository
 import com.n0ull140.localbiliplayer.cache.ScanResult
 import com.n0ull140.localbiliplayer.cache.ScanResultStore
@@ -36,10 +38,11 @@ internal class ListState(
         private set
     var filter by mutableStateOf(LibraryFilter.ALL)
         private set
-    val visibleItems by derivedStateOf {
-        val currentFilter = filter
-        if (currentFilter.isActive) items.filter { currentFilter.matches(it.video) } else items
-    }
+    var titleSearch by mutableStateOf<TextFieldState?>(null)
+        private set
+    private val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
+    val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
+    val visibleItems by derivedStateOf { filterLibraryItems(items, filter, titleQuery) }
     var status by mutableStateOf(
         if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
     )
@@ -55,6 +58,16 @@ internal class ListState(
         scrollState.requestScrollToItem(0)
     }
 
+    fun openSearch() {
+        if (titleSearch == null) titleSearch = TextFieldState()
+    }
+
+    fun closeSearch() {
+        val hadQuery = titleQuery.isNotEmpty()
+        titleSearch = null
+        if (hadQuery) scrollState.requestScrollToItem(0)
+    }
+
     fun showSavedDirectory() {
         val savedDirectory = repository.savedTreeUri()
         val directoryChanged = savedDirectory != directory
@@ -66,6 +79,7 @@ internal class ListState(
             directory = savedDirectory
             items = emptyList()
             filter = LibraryFilter.ALL
+            titleSearch = null
             scrollState.requestScrollToItem(0)
         }
         if (savedDirectory == null) {
@@ -119,6 +133,21 @@ internal class ListState(
                 }
             }
         }
+    }
+}
+
+internal fun filterLibraryItems(
+    items: List<VideoListItem>,
+    filter: LibraryFilter,
+    query: String,
+): List<VideoListItem> {
+    val keyword = query.trim()
+    if (keyword.isEmpty() && !filter.isActive) return items
+
+    return items.filter { item ->
+        val video = item.video
+        val matchesTitle = video.title.contains(keyword, ignoreCase = true)
+        matchesTitle && filter.matches(video)
     }
 }
 

@@ -71,4 +71,27 @@ class LibraryFilterTest {
         assertFalse(LibraryFilter(quality = "1080P").matches(unknown))
         assertFalse(LibraryFilter(ownerName = "甲频道").matches(unknown))
     }
+
+    @Test
+    fun searchesOnlyTitlesWithinTheSelectedFilters() {
+        val newestMatch = video.copy(title = "用 Kotlin 写代码", timeCreateStamp = 40)
+        val ownerOnly = video.copy(cid = "c_2", ownerName = "甲的 Kotlin 频道", timeCreateStamp = 30)
+        val excludedQuality = newestMatch.copy(cid = "c_3", qualityLabel = "720P", timeCreateStamp = 20)
+        val olderMatch = video.copy(cid = "c_4", title = "从 Kotlin 入门", timeCreateStamp = 10)
+        val items = listOf(newestMatch, ownerOnly, excludedQuality, olderMatch).map(::VideoListItem)
+
+        val results = filterLibraryItems(items, LibraryFilter(quality = "1080P"), "  KOTLIN  ")
+
+        assertEquals(listOf(newestMatch, olderMatch), results.map { it.video })
+    }
+
+    @Test
+    fun blankSearchKeepsTheCurrentFilter() {
+        val otherQuality = video.copy(cid = "c_2", qualityLabel = "720P")
+        val items = listOf(video, otherQuality).map(::VideoListItem)
+        val filter = LibraryFilter(quality = "720P")
+
+        assertEquals(items, filterLibraryItems(items, LibraryFilter.ALL, "  "))
+        assertEquals(listOf(VideoListItem(otherQuality)), filterLibraryItems(items, filter, "  "))
+    }
 }

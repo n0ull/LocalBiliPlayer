@@ -3,6 +3,9 @@
     <string name="library_title">本地缓存</string>
     <string name="library_settings">设置</string>
     <string name="library_refresh">刷新缓存列表</string>
+    <string name="library_search_hint">搜索标题</string>
+    <string name="library_search_close">关闭搜索</string>
+    <string name="library_search_clear">清空搜索词</string>
     <string name="library_video_count">%1$d 个视频</string>
     <string name="library_filter_count">匹配 %1$d / %2$d 个视频</string>
     <string name="library_filter">筛选</string>
@@ -16,6 +19,8 @@
     <string name="library_filter_duration_medium">5 分钟至不足 20 分钟</string>
     <string name="library_filter_duration_long">20 分钟及以上</string>
     <string name="library_filter_owner">UP 主</string>
+    <string name="library_filter_owner_search">搜索 UP 主</string>
+    <string name="library_filter_owner_no_matches">没有匹配的 UP 主</string>
     <string name="library_filter_all">全部</string>
     <string name="library_filter_clear">清除筛选</string>
     <string name="library_filter_done">完成</string>

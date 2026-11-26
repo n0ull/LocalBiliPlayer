@@ -133,5 +133,7 @@ private fun SuccessResult(r: ScanResult.Success) {
 }
 
 /** 让系统文件选择器直接定位到 B站缓存目录（Android 11/12 的子目录授权漏洞）。 */
-private fun downloadDirUri(): Uri = ("content://com.android.externalstorage.documents/document/" +
-        "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload").toUri()
+private fun downloadDirUri(): Uri = (
+    "content://com.android.externalstorage.documents/document/" +
+        "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload"
+).toUri()
