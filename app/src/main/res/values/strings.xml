@@ -26,7 +26,16 @@
     <string name="library_filter_done">完成</string>
     <string name="library_filter_back">返回</string>
     <string name="library_filter_no_matches">没有符合条件的视频</string>
+    <string name="library_sort">排序</string>
+    <string name="library_sort_cancel">取消</string>
     <string name="library_latest_first">最近下载优先</string>
+    <string name="library_oldest_first">最早下载优先</string>
+    <string name="library_shortest_first">时长从短到长</string>
+    <string name="library_longest_first">时长从长到短</string>
+    <string name="library_title_ascending">标题升序</string>
+    <string name="library_title_descending">标题降序</string>
+    <string name="library_owner_ascending">UP 主名称升序</string>
+    <string name="library_owner_descending">UP 主名称降序</string>
     <string name="library_directory_needed">需要授权缓存目录</string>
     <string name="library_directory_hint">在设置 → 验证 / 缓存扫描中授权目录。</string>
     <string name="library_loading_results">正在读取上次的缓存列表</string>

@@ -225,16 +225,16 @@ private fun <T : Any> FilterChoices(
 ) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp).selectableGroup()) {
         item(key = "all", contentType = "option") {
-            FilterChoice(stringResource(R.string.library_filter_all), selected == null) { onSelect(null) }
+            LibraryChoice(stringResource(R.string.library_filter_all), selected == null) { onSelect(null) }
         }
         items(values, key = { "value/$it" }, contentType = { "option" }) { value ->
-            FilterChoice(label(value), selected == value) { onSelect(value) }
+            LibraryChoice(label(value), selected == value) { onSelect(value) }
         }
     }
 }
 
 @Composable
-private fun FilterChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun LibraryChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -32,7 +32,7 @@
 | 播放内核 | Media3 直接播 fMP4 + `MergingMediaSource`，**不集成 ffmpeg** | [03](.scratch/local-bili-player/issues/03-playback-core.md)、[05](.scratch/local-bili-player/issues/05-verify-playback.md) |
 | 缓存访问 | **SAF 子目录授权优先，Shizuku 兜底** | [02](.scratch/local-bili-player/issues/02-cache-access.md)、[06](.scratch/local-bili-player/issues/06-verify-access.md) |
 | 范围 | v1 只做：扫描 → 列表 → 播放 → 画质切换 | [01](.scratch/local-bili-player/issues/01-product-scope.md) |
-| UI | Jetpack Compose；列表按下载时间倒序；自动方向 + 手动旋转（不记忆） | [04](.scratch/local-bili-player/issues/04-ui-interaction.md) |
+| UI | Jetpack Compose；列表默认按下载时间倒序；自动方向 + 手动旋转（不记忆） | [04](.scratch/local-bili-player/issues/04-ui-interaction.md) |
 
 ## 4. 模块划分
 
@@ -90,7 +90,7 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 
 ## 7. UI 与交互
 
-- **列表页**（固定竖屏）：按缓存下载时间倒序；条目 = 封面 + 标题 + UP + 时长 + 画质角标；多 P 连续排列。
+- **列表页**（固定竖屏）：默认按缓存下载时间倒序。条目 = 封面 + 标题 + UP + 时长 + 画质角标。
 - **播放页**：`PlayerView`（经 `AndroidView` 嵌入 Compose）+ 基础控制。
 - **横竖屏**：自动按视频方向（`entry.json` 的 `width/height`，播放时用实际尺寸兜底）；播放页提供旋转按钮循环「跟随 → 强制横 → 强制竖」，**不记忆**。
 
@@ -99,12 +99,19 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 - `LibraryFilter` 使用已有缓存的尺寸、画质、时长和 UP 主显示名。每项单选，组合条件须同时满足。时长三档为不足 5 分钟、5 分钟至不足 20 分钟、20 分钟及以上。
 - 横竖屏沿用 `VideoItem.isPortrait`，尺寸缺失的条目仅在方向选为「全部」时参与匹配。未知时长同理，画质与 UP 主选项取自已有值，同名 UP 主归为一项。
 - UP 主选择页可以按显示名搜索候选，忽略大小写和首尾空白。选择之前只缩小候选范围，「全部」始终可选。
-- `ListState` 从完整列表派生显示结果，沿用下载时间倒序。播放返回和手动刷新保留条件，冷启动和切换目录回到「全部」。
+- `ListState` 从完整列表派生显示结果。播放返回和手动刷新保留条件，冷启动和切换目录回到「全部」。
 
 ### 首页搜索
 
-- 点首页的搜索图标展开标题搜索。`ListState` 按标题做不区分大小写的子串匹配，忽略搜索词首尾空白。搜索和筛选须同时匹配，结果沿用下载时间倒序。
+- 点首页的搜索图标展开标题搜索。`ListState` 按标题做不区分大小写的子串匹配，忽略搜索词首尾空白。搜索和筛选须同时匹配。
 - 播放返回和手动刷新保留搜索词，冷启动、切换目录和关闭搜索清空搜索词。清空搜索词时保留筛选。
+
+### 首页排序
+
+- 点击列表右上角显示的当前顺序，打开单选对话框。下载时间、时长、标题和 UP 主名称均支持正反序，默认最近下载优先。标题和 UP 主名称按中文拼音排序，英文字母忽略大小写。
+- `ListState` 用 `LibrarySort` 从完整列表派生顺序，搜索和筛选保留匹配条目的相对顺序。缺值排在末尾，同值沿用扫描快照中的顺序。快照按最近下载优先存储，旧快照可直接读取。
+- 切换排序会回到列表顶部。播放返回和手动刷新保留选择，冷启动和切换目录恢复默认。
+- 各 P 作为独立缓存条目参与排序。**TODO** 有多 P 样本后再决定同一视频的各 P 如何连续排列，以及整组视频用哪个值排序。
 
 ## 8. 数据模型
 

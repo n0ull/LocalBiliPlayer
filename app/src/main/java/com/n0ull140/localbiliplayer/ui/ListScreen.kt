@@ -34,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
@@ -99,6 +100,7 @@ internal fun ListScreen(
     val hasItemsOrCriteria = state.items.isNotEmpty() || hasFilter || searchIsOpen
     val showVideoList = canShowLibrary && hasItemsOrCriteria
     var showFilters by remember(showVideoList) { mutableStateOf(false) }
+    var showSort by remember(showVideoList) { mutableStateOf(false) }
     var focusSearchOnOpen by remember(showVideoList) { mutableStateOf(false) }
     var titleInputHasFocus by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
@@ -115,7 +117,8 @@ internal fun ListScreen(
         state.closeSearch()
     }
 
-    BackHandler(enabled = showVideoList && searchIsOpen && !showFilters, onBack = ::closeSearch)
+    val canCloseSearch = showVideoList && searchIsOpen && !showFilters && !showSort
+    BackHandler(enabled = canCloseSearch, onBack = ::closeSearch)
     LaunchedEffect(titleSearch) {
         if (titleSearch == null) return@LaunchedEffect
         snapshotFlow { titleSearch.text.toString() }.drop(1).collect {
@@ -196,6 +199,10 @@ internal fun ListScreen(
             val layoutDirection = LocalLayoutDirection.current
             LibraryVideos(
                 state,
+                onOpenSort = {
+                    finishTitleInput()
+                    showSort = true
+                },
                 onOpenVideo = {
                     finishTitleInput()
                     onOpenVideo(it)
@@ -213,18 +220,22 @@ internal fun ListScreen(
     if (showFilters && showVideoList) {
         LibraryFilterDialog(state.filter, state.items, onChange = state::applyFilter, onDismiss = { showFilters = false })
     }
+    if (showSort && showVideoList) {
+        LibrarySortDialog(state.sort, onSelect = state::applySort, onDismiss = { showSort = false })
+    }
 }
 
 @Composable
 private fun LibraryVideos(
     state: ListState,
+    onOpenSort: () -> Unit,
     onOpenVideo: (VideoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visibleItems = state.visibleItems
     Column(modifier.fillMaxSize().imePadding()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -238,11 +249,15 @@ private fun LibraryVideos(
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelLarge,
             )
-            Text(
-                stringResource(R.string.library_latest_first),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            TextButton(onClick = onOpenSort) {
+                Text(
+                    stringResource(state.sort.label),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         }
         if (state.status == LibraryStatus.SCAN_FAILED) {
             Text(

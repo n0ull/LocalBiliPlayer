@@ -38,11 +38,21 @@ internal class ListState(
         private set
     var filter by mutableStateOf(LibraryFilter.ALL)
         private set
+    var sort by mutableStateOf(LibrarySort.NEWEST_FIRST)
+        private set
     var titleSearch by mutableStateOf<TextFieldState?>(null)
         private set
     private val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
+    private val orderedItems by derivedStateOf {
+        // 同值条目沿用扫描快照中的顺序。
+        if (sort == LibrarySort.NEWEST_FIRST) {
+            items
+        } else {
+            items.sortedWith(compareBy(sort.comparator(), VideoListItem::video))
+        }
+    }
     val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
-    val visibleItems by derivedStateOf { filterLibraryItems(items, filter, titleQuery) }
+    val visibleItems by derivedStateOf { filterLibraryItems(orderedItems, filter, titleQuery) }
     var status by mutableStateOf(
         if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
     )
@@ -55,6 +65,12 @@ internal class ListState(
     fun applyFilter(next: LibraryFilter) {
         if (filter == next) return
         filter = next
+        scrollState.requestScrollToItem(0)
+    }
+
+    fun applySort(next: LibrarySort) {
+        if (sort == next) return
+        sort = next
         scrollState.requestScrollToItem(0)
     }
 
@@ -79,6 +95,7 @@ internal class ListState(
             directory = savedDirectory
             items = emptyList()
             filter = LibraryFilter.ALL
+            sort = LibrarySort.NEWEST_FIRST
             titleSearch = null
             scrollState.requestScrollToItem(0)
         }
@@ -113,7 +130,7 @@ internal class ListState(
                 when (val result = repository.scan(savedDirectory)) {
                     is ScanResult.Success -> {
                         val sorted = withContext(Dispatchers.Default) {
-                            result.videos.sortedByDescending { it.timeCreateStamp }.map(::VideoListItem)
+                            result.videos.sortedWith(LibrarySort.NEWEST_FIRST.comparator()).map(::VideoListItem)
                         }
                         items = sorted
                         withContext(Dispatchers.IO) {
