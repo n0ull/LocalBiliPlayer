@@ -2,6 +2,7 @@ package com.n0ull140.localbiliplayer.cache
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import com.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,11 +34,11 @@ class CacheRepository(
     fun savedTreeUri(): Uri? = prefs.getString(KEY_TREE_URI, null)?.let(Uri::parse)
 
     fun saveTreeUri(uri: Uri) {
-        prefs.edit().putString(KEY_TREE_URI, uri.toString()).apply()
+        prefs.edit { putString(KEY_TREE_URI, uri.toString()) }
     }
 
     fun clearTreeUri() {
-        prefs.edit().remove(KEY_TREE_URI).apply()
+        prefs.edit { remove(KEY_TREE_URI) }
     }
 
     internal fun hasReadAccess(uri: Uri): Boolean = try {

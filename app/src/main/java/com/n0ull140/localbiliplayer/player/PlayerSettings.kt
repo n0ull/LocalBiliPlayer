@@ -1,6 +1,7 @@
 package com.n0ull140.localbiliplayer.player
 
 import android.content.Context
+import androidx.core.content.edit
 
 /** 视频画面的适应模式（对应 Media3 PlayerView 的 resizeMode）。 */
 enum class ResizeMode(val label: String, val shortLabel: String) {
@@ -31,21 +32,21 @@ class PlayerSettings(context: Context) {
     var resizeMode: ResizeMode
         get() = ResizeMode.valueOf(prefs.getString(KEY_RESIZE, ResizeMode.Fit.name)!!)
         set(value) {
-            prefs.edit().putString(KEY_RESIZE, value.name).apply()
+            prefs.edit { putString(KEY_RESIZE, value.name) }
         }
 
     /** 竖屏视频的默认方向。 */
     var portraitDefault: ScreenOrientation
         get() = ScreenOrientation.valueOf(prefs.getString(KEY_PORTRAIT, ScreenOrientation.Portrait.name)!!)
         set(value) {
-            prefs.edit().putString(KEY_PORTRAIT, value.name).apply()
+            prefs.edit { putString(KEY_PORTRAIT, value.name) }
         }
 
     /** 横屏视频的默认方向。 */
     var landscapeDefault: ScreenOrientation
         get() = ScreenOrientation.valueOf(prefs.getString(KEY_LANDSCAPE, ScreenOrientation.Landscape.name)!!)
         set(value) {
-            prefs.edit().putString(KEY_LANDSCAPE, value.name).apply()
+            prefs.edit { putString(KEY_LANDSCAPE, value.name) }
         }
 
     private companion object {

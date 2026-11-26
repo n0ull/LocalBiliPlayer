@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +66,6 @@ import coil.compose.AsyncImage
 import com.n0ull140.localbiliplayer.R
 import com.n0ull140.localbiliplayer.model.VideoItem
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ListScreen(
     state: ListState,
@@ -130,7 +128,6 @@ internal fun ListScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryVideos(
     state: ListState,

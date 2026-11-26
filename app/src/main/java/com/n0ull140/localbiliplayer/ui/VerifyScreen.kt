@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.n0ull140.localbiliplayer.cache.CacheRepository
 import com.n0ull140.localbiliplayer.cache.ScanResult
 import kotlinx.coroutines.launch
@@ -38,7 +38,6 @@ import kotlinx.coroutines.launch
 /**
  * 验证页：授权 SAF 目录并扫描，显示耗时、条目数与样例。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VerifyScreen(
     repository: CacheRepository,
@@ -134,7 +133,5 @@ private fun SuccessResult(r: ScanResult.Success) {
 }
 
 /** 让系统文件选择器直接定位到 B站缓存目录（Android 11/12 的子目录授权漏洞）。 */
-private fun downloadDirUri(): Uri = Uri.parse(
-    "content://com.android.externalstorage.documents/document/" +
-        "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload",
-)
+private fun downloadDirUri(): Uri = ("content://com.android.externalstorage.documents/document/" +
+        "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload").toUri()
