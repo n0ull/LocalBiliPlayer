@@ -13,7 +13,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:paddingHorizontal="12dp"
+        android:paddingHorizontal="8dp"
         android:paddingBottom="4dp">
 
         <LinearLayout
@@ -53,17 +53,20 @@
             <ImageButton
                 android:id="@id/exo_play_pause"
                 style="@style/ExoStyledControls.Button.Center.PlayPause"
+                android:layout_marginHorizontal="2dp"
                 android:contentDescription="@string/player_play_description"
                 android:padding="8dp" />
 
             <Button
                 android:id="@id/exo_rew_with_amount"
                 style="@style/ExoStyledControls.Button.Center.RewWithAmount"
+                android:layout_marginHorizontal="2dp"
                 android:singleLine="false" />
 
             <Button
                 android:id="@id/exo_ffwd_with_amount"
                 style="@style/ExoStyledControls.Button.Center.FfwdWithAmount"
+                android:layout_marginHorizontal="2dp"
                 android:singleLine="false" />
 
             <Space
@@ -76,7 +79,9 @@
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:paddingHorizontal="12dp"
+                android:maxLines="1"
+                android:minWidth="48dp"
+                android:paddingHorizontal="8dp"
                 android:textAllCaps="false"
                 android:textColor="@android:color/white"
                 android:textSize="14sp" />

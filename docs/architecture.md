@@ -155,3 +155,4 @@ data class VideoItem(
 
 - **Shizuku 降级引导的具体流程**（首次运行如何提示、如何配对）——实现时细化。
 - v2 功能（弹幕/字幕/分 P/合集）的具体形态——v1 落地后再议。
+- **TODO（跨模块收口）**：将 `PlayerScreen` 中的 DRM/缓存可读性预检（`readPlaybackBlockReason`）移出 `ui` 层以遵守模块边界；并由 `PlayerController` 统一承接倍速/循环等播放参数、清理未使用的 `seekTo`/`pause`/`resume`。

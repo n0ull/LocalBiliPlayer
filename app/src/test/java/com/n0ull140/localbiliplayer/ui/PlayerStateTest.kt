@@ -1,0 +1,236 @@
+package com.n0ull140.localbiliplayer.ui
+
+import com.n0ull140.localbiliplayer.player.ResizeMode
+import com.n0ull140.localbiliplayer.player.ScreenOrientation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerStateTest {
+
+    @Test
+    fun initialUnreadyStateShowsLoadingTopBarAndSystemBarsWithoutLockButton() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+
+        assertTrue(state.showLoading)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertTrue(state.useController)
+        assertFalse(state.showLockButton)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun playerReadyRevealsControlsAndShowsLockButtonOnlyInLandscape() {
+        val landscapeState = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        landscapeState.onPlayerReadyChanged(true)
+
+        assertFalse(landscapeState.showLoading)
+        assertTrue(landscapeState.controlsVisible)
+        assertTrue(landscapeState.showTopBar)
+        assertTrue(landscapeState.showLockButton)
+        assertEquals(1, landscapeState.controllerRevealTick)
+
+        val portraitState = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        portraitState.onPlayerReadyChanged(true)
+
+        assertFalse(portraitState.showLoading)
+        assertTrue(portraitState.controlsVisible)
+        assertTrue(portraitState.showTopBar)
+        assertFalse(portraitState.showLockButton)
+    }
+
+    @Test
+    fun lockOnlyWorksInLandscapeAndBlocksControlsAndPanels() {
+        val portraitState = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        portraitState.onPlayerReadyChanged(true)
+        portraitState.lock()
+        assertFalse(portraitState.locked)
+
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+
+        assertTrue(state.locked)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertFalse(state.showSystemBars)
+        assertFalse(state.showLockButton)
+        assertFalse(state.controlsVisible)
+
+        // 锁定态下控制栏过期回调与打开面板均无效
+        state.onControlsVisibilityChanged(true)
+        state.openPanel(PlaybackPanel.More)
+        assertFalse(state.controlsVisible)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun unlockRestoresControllerAndRevealsControls() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        val tickBeforeUnlock = state.controllerRevealTick
+        state.lock()
+        state.unlock()
+
+        assertFalse(state.locked)
+        assertTrue(state.useController)
+        assertTrue(state.controlsVisible)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertTrue(state.showLockButton)
+        assertEquals(tickBeforeUnlock + 1, state.controllerRevealTick)
+    }
+
+    @Test
+    fun switchingToPortraitAutomaticallyUnlocks() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+        assertTrue(state.locked)
+
+        state.onConfigurationChanged(false)
+
+        assertFalse(state.isLandscape)
+        assertFalse(state.locked)
+        assertTrue(state.useController)
+        assertFalse(state.showLockButton)
+    }
+
+    @Test
+    fun openingPanelDisablesControllerKeepsSystemBarsAndHidesTopBar() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        state.onPlayerReadyChanged(true)
+        state.openPanel(PlaybackPanel.Speed)
+
+        assertEquals(PlaybackPanel.Speed, state.panel)
+        assertTrue(state.panelOpen)
+        assertFalse(state.useController)
+        assertFalse(state.controlsVisible)
+        assertFalse(state.showTopBar)
+        assertFalse(state.showLockButton)
+        assertTrue(state.showSystemBars)
+    }
+
+    @Test
+    fun backDismissesOpenPanelFirstInBothOrientationsAndDelegatesOtherwise() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        state.onPlayerReadyChanged(true)
+        assertFalse(state.handleBack())
+
+        state.openPanel(PlaybackPanel.More)
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.onConfigurationChanged(true)
+        state.openPanel(PlaybackPanel.Media)
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+
+        // 锁定态无面板时不拦截返回
+        state.lock()
+        assertFalse(state.handleBack())
+    }
+
+    @Test
+    fun panelActionsUpdateStateDismissPanelAndRevealControls() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.openPanel(PlaybackPanel.More)
+        state.toggleOrientation()
+        assertEquals(ScreenOrientation.Portrait, state.orientation)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.openPanel(PlaybackPanel.More)
+        state.toggleRepeatOne()
+        assertTrue(state.repeatOne)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.openPanel(PlaybackPanel.Resize)
+        state.selectResizeMode(ResizeMode.Zoom)
+        assertEquals(ResizeMode.Zoom, state.resizeMode)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.openPanel(PlaybackPanel.Speed)
+        state.selectPlaybackSpeed(0.25f)
+        assertEquals(0.25f, state.playbackSpeed)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+    }
+
+    @Test
+    fun blockReasonClearsLoadingLockAndPanelWhileKeepingTopBar() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+        assertTrue(state.locked)
+
+        state.onBlockReasonResolved("此缓存受 DRM 保护，无法播放")
+
+        assertEquals("此缓存受 DRM 保护，无法播放", state.blockReason)
+        assertFalse(state.showLoading)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+        assertFalse(state.showLockButton)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+    }
+
+    @Test
+    fun speedOptionsIncludeQuarterSpeedAndFormatConsistently() {
+        assertTrue(0.25f in PLAYBACK_SPEEDS)
+        assertEquals(listOf("2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
+    }
+}
