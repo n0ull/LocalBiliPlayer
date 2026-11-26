@@ -47,8 +47,8 @@ ui (Compose)  ──►  player (Media3 封装)  ──►  model
 | 模块 | 职责 | 不负责 |
 |---|---|---|
 | `model` | 纯数据：`VideoItem`、`StreamInfo` | 任何 IO、Android 依赖 |
-| `cache` | 遍历缓存目录、解析 `entry.json`/`index.json`、产出 `VideoItem`；封装 SAF / Shizuku 两种访问 | 播放、UI |
-| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放/seek/方向控制 | 扫描、UI |
+| `cache` | 遍历缓存目录、解析 `entry.json`/`index.json`、产出 `VideoItem` 与播放前 DRM/可读性预检；封装 SAF / Shizuku 两种访问 | 播放、UI |
+| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放、倍速与单集循环控制 | 扫描、UI |
 | `ui` | Compose 列表页 + 播放页；通过 ViewModel 使用 cache / player | 直接碰文件系统 |
 
 > 说明：模块边界即包边界（`localbiliplayer.model` / `.cache` / `.player` / `.ui`）。别为 4 个模块建 4 个 Gradle module——一个 `:app` 就够。
@@ -155,4 +155,3 @@ data class VideoItem(
 
 - **Shizuku 降级引导的具体流程**（首次运行如何提示、如何配对）——实现时细化。
 - v2 功能（弹幕/字幕/分 P/合集）的具体形态——v1 落地后再议。
-- **TODO（跨模块收口）**：将 `PlayerScreen` 中的 DRM/缓存可读性预检（`readPlaybackBlockReason`）移出 `ui` 层以遵守模块边界；并由 `PlayerController` 统一承接倍速/循环等播放参数、清理未使用的 `seekTo`/`pause`/`resume`。

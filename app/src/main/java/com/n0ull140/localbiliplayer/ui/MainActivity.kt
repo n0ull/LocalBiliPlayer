@@ -74,6 +74,7 @@ private fun AppNav(repository: CacheRepository, playerSettings: PlayerSettings) 
         Screen.Verify -> VerifyScreen(repository, onBack = { screen = Screen.Settings })
         is Screen.Player -> PlayerScreen(
             video = current.video,
+            repository = repository,
             settings = playerSettings,
             onBack = { screen = Screen.List },
         )

@@ -1,7 +1,6 @@
 package com.n0ull140.localbiliplayer.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,10 +23,6 @@ internal class PlayerState(
     var orientation by mutableStateOf(initialOrientation)
         private set
     var resizeMode by mutableStateOf(initialResizeMode)
-        private set
-    var playbackSpeed by mutableFloatStateOf(1f)
-        private set
-    var repeatOne by mutableStateOf(false)
         private set
     var isLandscape by mutableStateOf(initialLandscape)
         private set
@@ -89,10 +84,6 @@ internal class PlayerState(
         controlsVisible = visible && useController
     }
 
-    fun onPlaybackSpeedSynced(speed: Float) {
-        playbackSpeed = speed
-    }
-
     fun openPanel(target: PlaybackPanel) {
         if (locked) return
         panel = target
@@ -117,20 +108,8 @@ internal class PlayerState(
         revealControls()
     }
 
-    fun toggleRepeatOne() {
-        repeatOne = !repeatOne
-        panel = null
-        revealControls()
-    }
-
     fun selectResizeMode(mode: ResizeMode) {
         resizeMode = mode
-        panel = null
-        revealControls()
-    }
-
-    fun selectPlaybackSpeed(speed: Float) {
-        playbackSpeed = speed
         panel = null
         revealControls()
     }

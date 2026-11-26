@@ -7,6 +7,7 @@ import com.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** 缓存扫描结果。 */
 sealed interface ScanResult {
@@ -22,8 +23,17 @@ sealed interface ScanResult {
     ) : ScanResult
 }
 
+/** 播放前对缓存条目 index.json 的可读性与 DRM 预检结果。 */
+enum class CachePlayability {
+    Playable,
+    NoPermission,
+    FileUnavailable,
+    Unreadable,
+    DrmProtected,
+}
+
 /**
- * 缓存仓库：管理 SAF 授权状态，并执行扫描。
+ * 缓存仓库：管理 SAF 授权状态，并执行扫描与播放前可读性检查。
  * 阶段 4 会在这里加入 Shizuku 源的选择。
  */
 class CacheRepository(
@@ -64,8 +74,32 @@ class CacheRepository(
         }
     }
 
+    suspend fun checkPlayability(video: VideoItem): CachePlayability = withContext(Dispatchers.IO) {
+        val uri = video.indexUri ?: return@withContext CachePlayability.Playable
+        evaluatePlayability(
+            readIndexText = {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+            },
+        )
+    }
+
     private companion object {
         const val PREFS_NAME = "cache"
         const val KEY_TREE_URI = "tree_uri"
     }
+}
+
+internal fun evaluatePlayability(
+    readIndexText: () -> String?,
+    hasDrm: (String) -> Boolean = EntryJsonParser::hasDrm,
+): CachePlayability {
+    val text = try {
+        readIndexText()
+    } catch (_: SecurityException) {
+        return CachePlayability.NoPermission
+    } catch (_: IOException) {
+        return CachePlayability.FileUnavailable
+    }
+    if (text == null) return CachePlayability.Unreadable
+    return if (hasDrm(text)) CachePlayability.DrmProtected else CachePlayability.Playable
 }

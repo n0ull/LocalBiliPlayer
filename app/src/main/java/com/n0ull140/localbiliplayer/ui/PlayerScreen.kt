@@ -83,34 +83,34 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.n0ull140.localbiliplayer.R
-import com.n0ull140.localbiliplayer.cache.EntryJsonParser
+import com.n0ull140.localbiliplayer.cache.CachePlayability
+import com.n0ull140.localbiliplayer.cache.CacheRepository
 import com.n0ull140.localbiliplayer.model.VideoItem
 import com.n0ull140.localbiliplayer.player.PlayerController
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.IOException
 import androidx.media3.ui.R as Media3UiR
 
 @UnstableApi
 @Composable
 fun PlayerScreen(
     video: VideoItem,
+    repository: CacheRepository,
     settings: PlayerSettings,
     onBack: () -> Unit,
 ) = key(video) {
     val context = LocalContext.current
     val controller = remember(context) { PlayerController(context) }
     val player by controller.player.collectAsState()
+    val playbackSpeed by controller.playbackSpeed.collectAsState()
+    val repeatOne by controller.repeatOne.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val state = remember(video, settings) {
@@ -124,8 +124,8 @@ fun PlayerScreen(
     LaunchedEffect(isLandscapeConfig) {
         state.onConfigurationChanged(isLandscapeConfig)
     }
-    LaunchedEffect(controller) {
-        val problem = withContext(Dispatchers.IO) { readPlaybackBlockReason(context, video) }
+    LaunchedEffect(controller, repository, video) {
+        val problem = repository.checkPlayability(video).toBlockReason()
         state.onBlockReasonResolved(problem)
         if (problem == null) controller.play(video)
     }
@@ -134,27 +134,6 @@ fun PlayerScreen(
     }
     LaunchedEffect(player) {
         state.onPlayerReadyChanged(player != null)
-    }
-    LaunchedEffect(player, state.repeatOne) {
-        player?.repeatMode = if (state.repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    }
-    LaunchedEffect(player, state.playbackSpeed) {
-        val currentPlayer = player ?: return@LaunchedEffect
-        if (currentPlayer.playbackParameters.speed != state.playbackSpeed) {
-            currentPlayer.playbackParameters = currentPlayer.playbackParameters.withSpeed(state.playbackSpeed)
-        }
-    }
-    DisposableEffect(player) {
-        val currentPlayer = player
-        val listener = object : Player.Listener {
-            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-                state.onPlaybackSpeedSynced(playbackParameters.speed)
-            }
-        }
-        if (currentPlayer != null) {
-            currentPlayer.addListener(listener)
-        }
-        onDispose { currentPlayer?.removeListener(listener) }
     }
 
     PlaybackWindow(state.orientation, state.showSystemBars)
@@ -232,7 +211,7 @@ fun PlayerScreen(
                 )
 
                 val speedButton = view.requireViewById<Button>(R.id.player_speed)
-                val speedText = formatSpeed(state.playbackSpeed)
+                val speedText = formatSpeed(playbackSpeed)
                 val speedDescription = view.resources.getString(R.string.player_speed, speedText)
                 if (speedButton.text != speedText) speedButton.text = speedText
                 if (speedButton.contentDescription != speedDescription) speedButton.contentDescription = speedDescription
@@ -282,7 +261,10 @@ fun PlayerScreen(
                     PlaybackPanelContent(
                         panel = activePanel,
                         state = state,
+                        controller = controller,
                         player = player,
+                        playbackSpeed = playbackSpeed,
+                        repeatOne = repeatOne,
                         context = context,
                     )
                 }
@@ -302,7 +284,10 @@ fun PlayerScreen(
 private fun ColumnScope.PlaybackPanelContent(
     panel: PlaybackPanel,
     state: PlayerState,
+    controller: PlayerController,
     player: Player?,
+    playbackSpeed: Float,
+    repeatOne: Boolean,
     context: Context,
 ) {
     when (panel) {
@@ -310,8 +295,11 @@ private fun ColumnScope.PlaybackPanelContent(
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
             MenuRow(
                 text = "单集循环",
-                trailing = if (state.repeatOne) "✓" else null,
-                onClick = state::toggleRepeatOne,
+                trailing = if (repeatOne) "✓" else null,
+                onClick = {
+                    controller.setRepeatOne(!repeatOne)
+                    state.dismissPanel()
+                },
             )
         }
         PlaybackPanel.Media -> {
@@ -337,8 +325,9 @@ private fun ColumnScope.PlaybackPanelContent(
             }
         }
         PlaybackPanel.Speed -> PLAYBACK_SPEEDS.forEach { speed ->
-            MenuRadioRow(formatSpeed(speed), selected = speed == state.playbackSpeed) {
-                state.selectPlaybackSpeed(speed)
+            MenuRadioRow(formatSpeed(speed), selected = speed == playbackSpeed) {
+                controller.setPlaybackSpeed(speed)
+                state.dismissPanel()
             }
         }
     }
@@ -593,18 +582,12 @@ private fun ResizeMode.toMedia3ResizeMode(): Int = when (this) {
     ResizeMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 }
 
-// TODO: 将 DRM/缓存可读性预检移出 ui 层，并与 PlayerController 的播放参数控制（倍速/循环/未用方法清理）一并跨模块收口。
-private fun readPlaybackBlockReason(context: Context, video: VideoItem): String? {
-    val uri = video.indexUri ?: return null
-    val text = try {
-        context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-    } catch (_: SecurityException) {
-        return "无法读取缓存，请在设置中重新授权"
-    } catch (_: IOException) {
-        return "缓存文件已不可用，请返回列表刷新"
-    }
-    if (text == null) return "无法读取缓存，请返回列表刷新后重试"
-    return if (EntryJsonParser.hasDrm(text)) "此缓存受 DRM 保护，无法播放" else null
+internal fun CachePlayability.toBlockReason(): String? = when (this) {
+    CachePlayability.Playable -> null
+    CachePlayability.NoPermission -> "无法读取缓存，请在设置中重新授权"
+    CachePlayability.FileUnavailable -> "缓存文件已不可用，请返回列表刷新"
+    CachePlayability.Unreadable -> "无法读取缓存，请返回列表刷新后重试"
+    CachePlayability.DrmProtected -> "此缓存受 DRM 保护，无法播放"
 }
 
 private val PLAYER_ACCENT = Color(0xFFFB7299)

@@ -1,5 +1,6 @@
 package com.n0ull140.localbiliplayer.ui
 
+import com.n0ull140.localbiliplayer.cache.CachePlayability
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
 import org.junit.Assert.assertEquals
@@ -187,12 +188,6 @@ class PlayerStateTest {
         assertNull(state.panel)
         assertTrue(state.controlsVisible)
 
-        state.openPanel(PlaybackPanel.More)
-        state.toggleRepeatOne()
-        assertTrue(state.repeatOne)
-        assertNull(state.panel)
-        assertTrue(state.controlsVisible)
-
         state.openPanel(PlaybackPanel.Resize)
         state.selectResizeMode(ResizeMode.Zoom)
         assertEquals(ResizeMode.Zoom, state.resizeMode)
@@ -200,10 +195,24 @@ class PlayerStateTest {
         assertTrue(state.controlsVisible)
 
         state.openPanel(PlaybackPanel.Speed)
-        state.selectPlaybackSpeed(0.25f)
-        assertEquals(0.25f, state.playbackSpeed)
+        state.dismissPanel()
         assertNull(state.panel)
         assertTrue(state.controlsVisible)
+    }
+
+    @Test
+    fun cachePlayabilityMapsEveryReasonToExpectedBlockMessage() {
+        val mapped = CachePlayability.entries.associateWith { it.toBlockReason() }
+        assertEquals(
+            mapOf(
+                CachePlayability.Playable to null,
+                CachePlayability.NoPermission to "无法读取缓存，请在设置中重新授权",
+                CachePlayability.FileUnavailable to "缓存文件已不可用，请返回列表刷新",
+                CachePlayability.Unreadable to "无法读取缓存，请返回列表刷新后重试",
+                CachePlayability.DrmProtected to "此缓存受 DRM 保护，无法播放",
+            ),
+            mapped,
+        )
     }
 
     @Test
