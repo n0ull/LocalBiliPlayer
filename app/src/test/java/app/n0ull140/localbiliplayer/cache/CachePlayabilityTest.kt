@@ -7,26 +7,34 @@ import java.io.IOException
 class CachePlayabilityTest {
 
     @Test
-    fun evaluatePlayabilityHandlesAllReadAndDrmBranches() {
+    fun evaluatePlayabilityHandlesIoFailuresAndRealIndexDrmParsing() {
         assertEquals(
             CachePlayability.NoPermission,
-            evaluatePlayability(readIndexText = { throw SecurityException("denied") }, hasDrm = { false }),
+            evaluatePlayability(readIndexText = { throw SecurityException("denied") }),
         )
         assertEquals(
             CachePlayability.FileUnavailable,
-            evaluatePlayability(readIndexText = { throw IOException("missing") }, hasDrm = { false }),
+            evaluatePlayability(readIndexText = { throw IOException("missing") }),
         )
         assertEquals(
             CachePlayability.Unreadable,
-            evaluatePlayability(readIndexText = { null }, hasDrm = { false }),
+            evaluatePlayability(readIndexText = { null }),
         )
         assertEquals(
             CachePlayability.DrmProtected,
-            evaluatePlayability(readIndexText = { "{}" }, hasDrm = { true }),
+            evaluatePlayability(readIndexText = { """{"video":[{"widevinePssh":"pssh-data"}]}""" }),
+        )
+        assertEquals(
+            CachePlayability.DrmProtected,
+            evaluatePlayability(readIndexText = { """{"video":[{"bilidrmUri":"bili://drm"}]}""" }),
         )
         assertEquals(
             CachePlayability.Playable,
-            evaluatePlayability(readIndexText = { "{}" }, hasDrm = { false }),
+            evaluatePlayability(readIndexText = { """{"video":[{"widevinePssh":null,"bilidrmUri":""}]}""" }),
+        )
+        assertEquals(
+            CachePlayability.Playable,
+            evaluatePlayability(readIndexText = { "{malformed" }),
         )
     }
 }
