@@ -32,8 +32,9 @@ class PlaybackProgressStoreTest {
     }
 
     @Test
-    fun storeSavesLoadsClearsAndCountsEntries() {
+    fun saveForPartSavesLoadsClearsAndCountsEntries() {
         val data = linkedMapOf<String, Long>()
+        val lastCids = linkedMapOf<String, String>()
         val store = PlaybackProgressStore(
             readRaw = { key -> data[key] },
             writeRaw = { key, value ->
@@ -41,32 +42,41 @@ class PlaybackProgressStoreTest {
             },
             clearRaw = { data.clear() },
             countRaw = { data.size },
+            readLastCid = { aid -> lastCids[aid] },
+            writeLastCid = { aid, cid ->
+                if (cid == null) lastCids.remove(aid) else lastCids[aid] = cid
+            },
+            clearLastCids = { lastCids.clear() },
         )
 
-        store.saveByKey("1_c1", positionMs = 4_000L, durationMs = 120_000L)
+        store.saveForPart(aid = "1", cid = "c1", positionMs = 4_000L, durationMs = 120_000L)
         assertEquals(0, store.count())
-        assertNull(store.loadByKey("1_c1", durationMs = 120_000L))
+        assertNull(store.loadByKey(progressKey("1", "c1"), durationMs = 120_000L))
 
-        store.saveByKey("1_c1", positionMs = 45_000L, durationMs = 120_000L)
+        store.saveForPart(aid = "1", cid = "c1", positionMs = 45_000L, durationMs = 120_000L)
         assertEquals(1, store.count())
-        assertEquals(45_000L, store.loadByKey("1_c1", durationMs = 120_000L))
+        assertEquals(45_000L, store.loadByKey(progressKey("1", "c1"), durationMs = 120_000L))
+        assertEquals("c1", store.lastPlayedCid("1"))
 
         // 拖回开头或播完会删除既有记录
-        store.saveByKey("1_c1", positionMs = 1_000L, durationMs = 120_000L)
+        store.saveForPart(aid = "1", cid = "c1", positionMs = 1_000L, durationMs = 120_000L)
         assertEquals(0, store.count())
-        assertNull(store.loadByKey("1_c1", durationMs = 120_000L))
+        assertNull(store.loadByKey(progressKey("1", "c1"), durationMs = 120_000L))
+        assertNull(store.lastPlayedCid("1"))
 
-        store.saveByKey("1_c1", positionMs = 45_000L, durationMs = 120_000L)
-        store.saveByKey("2_c2", positionMs = 25_000L, durationMs = 120_000L)
+        store.saveForPart(aid = "1", cid = "c1", positionMs = 45_000L, durationMs = 120_000L)
+        store.saveForPart(aid = "2", cid = "c2", positionMs = 25_000L, durationMs = 120_000L)
         assertEquals(2, store.count())
 
-        store.saveByKey("1_c1", positionMs = 50_000L, durationMs = 120_000L, ended = true)
+        store.saveForPart(aid = "1", cid = "c1", positionMs = 50_000L, durationMs = 120_000L, ended = true)
         assertEquals(1, store.count())
-        assertNull(store.loadByKey("1_c1", durationMs = 120_000L))
+        assertNull(store.loadByKey(progressKey("1", "c1"), durationMs = 120_000L))
+        assertNull(store.lastPlayedCid("1"))
 
         store.clearAll()
         assertEquals(0, store.count())
-        assertNull(store.loadByKey("2_c2", durationMs = 120_000L))
+        assertNull(store.loadByKey(progressKey("2", "c2"), durationMs = 120_000L))
+        assertNull(store.lastPlayedCid("2"))
     }
 
     @Test

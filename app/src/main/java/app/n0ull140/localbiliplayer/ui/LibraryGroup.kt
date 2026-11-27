@@ -35,10 +35,10 @@ internal fun groupLibraryVideos(videos: List<VideoItem>): List<VideoGroup> =
     ).map { (aid, parts) -> VideoGroup(aid = aid, parts = parts) }
 
 internal fun sortVideoGroups(groups: List<VideoGroup>, sort: LibrarySort): List<VideoGroup> = when (sort) {
-    LibrarySort.NEWEST_FIRST -> sortGroupsByNumber(groups, descending = true, VideoGroup::latestCreateStamp)
-    LibrarySort.OLDEST_FIRST -> sortGroupsByNumber(groups, descending = false, VideoGroup::earliestCreateStamp)
-    LibrarySort.SHORTEST_FIRST -> sortGroupsByNumber(groups, descending = false, VideoGroup::totalDurationMs)
-    LibrarySort.LONGEST_FIRST -> sortGroupsByNumber(groups, descending = true, VideoGroup::totalDurationMs)
+    LibrarySort.NEWEST_FIRST -> sortByNumber(groups, descending = true, VideoGroup::latestCreateStamp)
+    LibrarySort.OLDEST_FIRST -> sortByNumber(groups, descending = false, VideoGroup::earliestCreateStamp)
+    LibrarySort.SHORTEST_FIRST -> sortByNumber(groups, descending = false, VideoGroup::totalDurationMs)
+    LibrarySort.LONGEST_FIRST -> sortByNumber(groups, descending = true, VideoGroup::totalDurationMs)
     LibrarySort.TITLE_ASCENDING -> sortGroupsByText(groups, descending = false, VideoGroup::title)
     LibrarySort.TITLE_DESCENDING -> sortGroupsByText(groups, descending = true, VideoGroup::title)
     LibrarySort.OWNER_ASCENDING -> sortGroupsByText(groups, descending = false, VideoGroup::ownerName)
@@ -117,15 +117,6 @@ internal fun <T> pickDefaultPartFrom(
         if (lastPart != null) return lastPart
     }
     return parts.firstOrNull(hasSavedProgress) ?: parts.first()
-}
-
-internal fun <T> sortGroupsByNumber(
-    groups: List<T>,
-    descending: Boolean,
-    valueOf: (T) -> Long,
-): List<T> {
-    val order: Comparator<Long> = if (descending) reverseOrder() else naturalOrder()
-    return groups.sortedWith(compareBy(nullsLast(order)) { group -> valueOf(group).takeIf { it > 0L } })
 }
 
 private fun sortGroupsByText(

@@ -43,16 +43,7 @@ internal class ListState(
     var titleSearch by mutableStateOf<TextFieldState?>(null)
         private set
     private val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
-    private val orderedItems by derivedStateOf {
-        // 同值条目沿用扫描快照中的顺序。
-        if (sort == LibrarySort.NEWEST_FIRST) {
-            items
-        } else {
-            items.sortedWith(compareBy(sort.comparator(), VideoListItem::video))
-        }
-    }
     val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
-    val visibleItems by derivedStateOf { filterLibraryItems(orderedItems, filter, titleQuery) }
     val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video)) }
     private val orderedGroups by derivedStateOf { sortVideoGroups(groups, sort) }
     val visibleGroups by derivedStateOf { filterVideoGroups(orderedGroups, filter, titleQuery) }
@@ -140,7 +131,8 @@ internal class ListState(
                 when (val result = repository.scan(savedDirectory)) {
                     is ScanResult.Success -> {
                         val sorted = withContext(Dispatchers.Default) {
-                            result.videos.sortedWith(LibrarySort.NEWEST_FIRST.comparator()).map(::VideoListItem)
+                            sortByNumber(result.videos, descending = true, VideoItem::timeCreateStamp)
+                                .map(::VideoListItem)
                         }
                         items = sorted
                         withContext(Dispatchers.IO) {
@@ -160,21 +152,6 @@ internal class ListState(
                 }
             }
         }
-    }
-}
-
-internal fun filterLibraryItems(
-    items: List<VideoListItem>,
-    filter: LibraryFilter,
-    query: String,
-): List<VideoListItem> {
-    val keyword = query.trim()
-    if (keyword.isEmpty() && !filter.isActive) return items
-
-    return items.filter { item ->
-        val video = item.video
-        val matchesTitle = video.title.contains(keyword, ignoreCase = true)
-        matchesTitle && filter.matches(video)
     }
 }
 

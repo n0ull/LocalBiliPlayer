@@ -13,8 +13,6 @@ class LibraryGroupTest {
         val cid: String,
         val pageIndex: Int,
         val partTitle: String = "",
-        val timestamp: Long = 0L,
-        val duration: Long = 0L,
         val matchesFilter: Boolean = true,
     )
 
@@ -100,7 +98,7 @@ class LibraryGroupTest {
     }
 
     @Test
-    fun sortGroupsByNumberPlacesZeroOrMissingLastInBothDirections() {
+    fun sortByNumberPlacesZeroOrMissingLastInBothDirections() {
         val gShort = "short" to 100L
         val gLong = "long" to 500L
         val gMissing = "missing" to 0L
@@ -109,11 +107,11 @@ class LibraryGroupTest {
 
         assertEquals(
             listOf(gLong, gMid, gShort, gMissing),
-            sortGroupsByNumber(groups, descending = true) { it.second },
+            sortByNumber(groups, descending = true) { it.second },
         )
         assertEquals(
             listOf(gShort, gMid, gLong, gMissing),
-            sortGroupsByNumber(groups, descending = false) { it.second },
+            sortByNumber(groups, descending = false) { it.second },
         )
     }
 

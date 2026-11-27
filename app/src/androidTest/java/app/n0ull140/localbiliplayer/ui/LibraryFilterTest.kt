@@ -73,25 +73,47 @@ class LibraryFilterTest {
     }
 
     @Test
-    fun searchesOnlyTitlesWithinTheSelectedFilters() {
-        val newestMatch = video.copy(title = "用 Kotlin 写代码", timeCreateStamp = 40)
-        val ownerOnly = video.copy(cid = "c_2", ownerName = "甲的 Kotlin 频道", timeCreateStamp = 30)
-        val excludedQuality = newestMatch.copy(cid = "c_3", qualityLabel = "720P", timeCreateStamp = 20)
-        val olderMatch = video.copy(cid = "c_4", title = "从 Kotlin 入门", timeCreateStamp = 10)
-        val items = listOf(newestMatch, ownerOnly, excludedQuality, olderMatch).map(::VideoListItem)
+    fun filterVideoGroupsSearchesMainAndPartTitlesWithinActivePartFilter() {
+        val titleMatchGroup = VideoGroup(
+            aid = "a_title",
+            parts = listOf(
+                video.copy(aid = "a_title", cid = "c_1", title = "用 Kotlin 写代码", qualityLabel = "720P"),
+                video.copy(aid = "a_title", cid = "c_2", pageIndex = 2, title = "用 Kotlin 写代码", qualityLabel = "1080P"),
+            ),
+        )
+        val partMatchGroup = VideoGroup(
+            aid = "a_part",
+            parts = listOf(
+                video.copy(aid = "a_part", cid = "c_1", title = "全流程攻略", partTitle = "kotlin 彩蛋", qualityLabel = "1080P"),
+            ),
+        )
+        val excludedByQuality = VideoGroup(
+            aid = "a_low",
+            parts = listOf(
+                video.copy(aid = "a_low", cid = "c_1", title = "从 Kotlin 入门", qualityLabel = "720P"),
+            ),
+        )
+        val ownerOnly = VideoGroup(
+            aid = "a_owner",
+            parts = listOf(
+                video.copy(aid = "a_owner", cid = "c_1", title = "闲聊", ownerName = "Kotlin 频道", qualityLabel = "1080P"),
+            ),
+        )
+        val groups = listOf(titleMatchGroup, partMatchGroup, excludedByQuality, ownerOnly)
 
-        val results = filterLibraryItems(items, LibraryFilter(quality = "1080P"), "  KOTLIN  ")
+        val results = filterVideoGroups(groups, LibraryFilter(quality = "1080P"), "  KOTLIN  ")
 
-        assertEquals(listOf(newestMatch, olderMatch), results.map { it.video })
+        assertEquals(listOf("a_title", "a_part"), results.map { it.aid })
     }
 
     @Test
-    fun blankSearchKeepsTheCurrentFilter() {
-        val otherQuality = video.copy(cid = "c_2", qualityLabel = "720P")
-        val items = listOf(video, otherQuality).map(::VideoListItem)
+    fun blankSearchKeepsCurrentGroupFilter() {
+        val g1080 = VideoGroup(aid = "a_1", parts = listOf(video.copy(aid = "a_1", qualityLabel = "1080P")))
+        val g720 = VideoGroup(aid = "a_2", parts = listOf(video.copy(aid = "a_2", cid = "c_2", qualityLabel = "720P")))
+        val groups = listOf(g1080, g720)
         val filter = LibraryFilter(quality = "720P")
 
-        assertEquals(items, filterLibraryItems(items, LibraryFilter.ALL, "  "))
-        assertEquals(listOf(VideoListItem(otherQuality)), filterLibraryItems(items, filter, "  "))
+        assertEquals(groups, filterVideoGroups(groups, LibraryFilter.ALL, "  "))
+        assertEquals(listOf(g720), filterVideoGroups(groups, filter, "  "))
     }
 }

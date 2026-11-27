@@ -92,10 +92,6 @@ class PlaybackProgressStore internal constructor(
         return resolveSavedPositionMs(saved, durationMs, ended = false)
     }
 
-    internal fun saveByKey(key: String, positionMs: Long, durationMs: Long, ended: Boolean = false) {
-        writeRaw(key, resolveSavedPositionMs(positionMs, durationMs, ended))
-    }
-
     internal fun saveForPart(
         aid: String,
         cid: String,
