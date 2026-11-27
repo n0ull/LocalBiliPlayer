@@ -391,7 +391,7 @@ class PlayerStateTest {
     @Test
     fun speedOptionsIncludeQuarterSpeedAndFormatConsistently() {
         assertTrue(0.25f in PLAYBACK_SPEEDS)
-        assertEquals(listOf("2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
+        assertEquals(listOf("3.0x", "2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
     }
 
     @Test

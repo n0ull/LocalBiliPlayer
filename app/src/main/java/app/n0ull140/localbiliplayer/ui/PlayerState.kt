@@ -229,7 +229,7 @@ internal fun formatTimestamp(ms: Long): String {
     }
 }
 
-internal val PLAYBACK_SPEEDS = listOf(2f, 1.5f, 1.25f, 1f, 0.75f, 0.5f, 0.25f)
+internal val PLAYBACK_SPEEDS = listOf(3f, 2f, 1.5f, 1.25f, 1f, 0.75f, 0.5f, 0.25f)
 
 internal const val CONTROLS_TIMEOUT_MS = 3500
 internal const val RESUME_HINT_DURATION_MS = 4_500L
