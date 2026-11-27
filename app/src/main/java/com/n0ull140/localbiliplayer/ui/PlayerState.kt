@@ -15,6 +15,7 @@ internal enum class PlaybackPanel(val title: String) {
     Media("媒体设置"),
     Resize("画面比例"),
     Subtitle("字幕"),
+    SubtitleStyle("字幕样式"),
     Speed("倍速"),
 }
 
@@ -194,10 +195,10 @@ internal class PlayerState(
 internal fun activeSubtitleCuesAt(cues: List<SubtitleCue>, positionMs: Long): List<String> {
     if (cues.isEmpty() || positionMs < 0L) return emptyList()
     val result = mutableListOf<String>()
-    for (cue in cues) {
-        if (cue.startMs > positionMs) break
-        if (positionMs < cue.endMs) {
-            result += cue.text
+    for ((startMs, endMs, text) in cues) {
+        if (startMs > positionMs) break
+        if (positionMs < endMs) {
+            result += text
         }
     }
     return result

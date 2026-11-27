@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -35,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -82,9 +80,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -110,6 +106,8 @@ import com.n0ull140.localbiliplayer.player.PlayerController
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
+import com.n0ull140.localbiliplayer.player.SubtitleStyleState
+import com.n0ull140.localbiliplayer.player.SubtitleStyleStore
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.media3.ui.R as Media3UiR
@@ -121,6 +119,7 @@ fun PlayerScreen(
     repository: CacheRepository,
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
+    subtitleStyleStore: SubtitleStyleStore,
     onBack: () -> Unit,
 ) = key(video) {
     val context = LocalContext.current
@@ -141,6 +140,7 @@ fun PlayerScreen(
     val isPlaying by controller.isPlaying.collectAsState()
     val hasPlayerError by controller.hasPlayerError.collectAsState()
     val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
+    val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val state = remember(video, settings) {
@@ -309,14 +309,16 @@ fun PlayerScreen(
         )
 
         if (state.showSubtitles && activeSubtitleLines.isNotEmpty()) {
-            val bottomOffset = when {
-                state.showResumeHint -> 164.dp
-                state.controlsVisible -> 112.dp
-                state.isLandscape -> 24.dp
-                else -> 40.dp
-            }
+            val activeStyle = subtitleStyleState.activeProfile
+            val bottomOffset = resolveSubtitleBottomPaddingDp(
+                position = activeStyle.position,
+                isLandscape = state.isLandscape,
+                controlsVisible = state.controlsVisible,
+                showResumeHint = state.showResumeHint,
+            ).dp
             SubtitleOverlay(
                 lines = activeSubtitleLines,
+                style = activeStyle,
                 insets = controlsInsets,
                 bottomPadding = bottomOffset,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -378,6 +380,8 @@ fun PlayerScreen(
                         state = state,
                         controller = controller,
                         settings = settings,
+                        subtitleStyleState = subtitleStyleState,
+                        subtitleStyleStore = subtitleStyleStore,
                         player = player,
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
@@ -402,6 +406,8 @@ private fun ColumnScope.PlaybackPanelContent(
     state: PlayerState,
     controller: PlayerController,
     settings: PlayerSettings,
+    subtitleStyleState: SubtitleStyleState,
+    subtitleStyleStore: SubtitleStyleStore,
     player: Player?,
     playbackSpeed: Float,
     repeatOne: Boolean,
@@ -426,6 +432,9 @@ private fun ColumnScope.PlaybackPanelContent(
             if (state.hasSubtitles) {
                 MenuRow("字幕", trailing = state.subtitleSummary) {
                     state.openPanel(PlaybackPanel.Subtitle)
+                }
+                MenuRow("字幕样式", trailing = subtitleStyleState.activeProfile.name) {
+                    state.openPanel(PlaybackPanel.SubtitleStyle)
                 }
             }
             val canSelectAudioTrack = player != null &&
@@ -456,6 +465,14 @@ private fun ColumnScope.PlaybackPanelContent(
                     settings.subtitlesEnabled = true
                     state.selectSubtitle(track.id)
                 }
+            }
+        }
+        PlaybackPanel.SubtitleStyle -> subtitleStyleState.profiles.forEach { profile ->
+            MenuRadioRow(
+                label = profile.name,
+                selected = profile.id == subtitleStyleState.activeProfile.id,
+            ) {
+                subtitleStyleStore.selectProfile(profile.id)
             }
         }
         PlaybackPanel.Speed -> PLAYBACK_SPEEDS.forEach { speed ->
@@ -535,36 +552,6 @@ private fun ResumeHintBar(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
             Text("从头播放", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun SubtitleOverlay(
-    lines: List<String>,
-    insets: WindowInsets,
-    bottomPadding: Dp,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 24.dp, vertical = 0.dp)
-            .padding(bottom = bottomPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        lines.forEach { line ->
-            Text(
-                text = line,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .widthIn(max = 560.dp)
-                    .background(Color(0xB3000000), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
         }
     }
 }

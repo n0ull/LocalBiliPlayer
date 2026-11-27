@@ -23,10 +23,12 @@ import com.n0ull140.localbiliplayer.cache.ScanResultStore
 import com.n0ull140.localbiliplayer.model.VideoItem
 import com.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import com.n0ull140.localbiliplayer.player.PlayerSettings
+import com.n0ull140.localbiliplayer.player.SubtitleStyleStore
 
 private sealed interface Screen {
     data object List : Screen
     data object Settings : Screen
+    data object SubtitleStyle : Screen
     data object Verify : Screen
     data class Player(val video: VideoItem) : Screen
 }
@@ -42,22 +44,24 @@ class MainActivity : ComponentActivity() {
         val repository = CacheRepository(applicationContext)
         val playerSettings = PlayerSettings(applicationContext)
         val progressStore = PlaybackProgressStore(applicationContext)
+        val subtitleStyleStore = SubtitleStyleStore(applicationContext)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AppNav(repository, playerSettings, progressStore)
+                    AppNav(repository, playerSettings, progressStore, subtitleStyleStore)
                 }
             }
         }
     }
 }
 
-/** 极简导航：只有四个页面，不引入 Navigation 组件。 */
+/** 极简导航：只有五个页面，不引入 Navigation 组件。 */
 @Composable
 private fun AppNav(
     repository: CacheRepository,
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
+    subtitleStyleStore: SubtitleStyleStore,
 ) {
     var screen by remember { mutableStateOf<Screen>(Screen.List) }
     val scope = rememberCoroutineScope()
@@ -75,8 +79,14 @@ private fun AppNav(
             repository = repository,
             playerSettings = playerSettings,
             progressStore = progressStore,
+            subtitleStyleStore = subtitleStyleStore,
+            onOpenSubtitleStyle = { screen = Screen.SubtitleStyle },
             onOpenVerify = { screen = Screen.Verify },
             onBack = { screen = Screen.List },
+        )
+        Screen.SubtitleStyle -> SubtitleStyleScreen(
+            subtitleStyleStore = subtitleStyleStore,
+            onBack = { screen = Screen.Settings },
         )
         Screen.Verify -> VerifyScreen(repository, onBack = { screen = Screen.Settings })
         is Screen.Player -> PlayerScreen(
@@ -84,6 +94,7 @@ private fun AppNav(
             repository = repository,
             settings = playerSettings,
             progressStore = progressStore,
+            subtitleStyleStore = subtitleStyleStore,
             onBack = { screen = Screen.List },
         )
     }

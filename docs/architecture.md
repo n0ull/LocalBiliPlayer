@@ -47,9 +47,9 @@ ui (Compose)  ──►  player (Media3 封装)  ──►  model
 
 | 模块 | 职责 | 不负责 |
 |---|---|---|
-| `model` | 纯数据：`VideoItem`、`StreamInfo` | 任何 IO、Android 依赖 |
+| `model` | 纯数据：`VideoItem`、`StreamInfo`、`SubtitleCue`/`SubtitleTrack`、`SubtitleStyleProfile` | 任何 IO、Android 依赖 |
 | `cache` | 遍历缓存目录、解析 `entry.json`/`index.json`、产出 `VideoItem` 与播放前 DRM/可读性预检；封装 SAF / Shizuku 两种访问 | 播放、UI |
-| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放、倍速与单集循环控制，及本地续播进度存储 | 扫描、UI |
+| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放、倍速与单集循环控制，及本地续播进度与字幕样式配置存储（`PlaybackProgressStore`、`SubtitleStyleStore`） | 扫描、UI |
 | `ui` | Compose 列表页 + 播放页；通过 ViewModel 使用 cache / player | 直接碰文件系统 |
 
 > 说明：模块边界即包边界（`localbiliplayer.model` / `.cache` / `.player` / `.ui`）。别为 4 个模块建 4 个 Gradle module——一个 `:app` 就够。
@@ -107,6 +107,8 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 - 扫描阶段复用 `c_<cid>/` 列目录结果顺带记录 `subtitlesDirUri`（零额外 Binder 耗时）；`ScanResultStore` 快照升至 v2（旧快照自动失效并引导重新扫描一次）。
 - 进播放页后在后台按需读取 `subtitles/*.subtitle` 并解析（`BiliSubtitleParser`），不阻塞起播。
 - 默认开启并持久化记住是否开启字幕（可在设置页「默认开启字幕」或播放页「媒体设置 → 字幕」开关与切换）；开启时优先选人工字幕（中文优先），其次中文 AI、英语 AI、其他轨道；支持重叠时间轴多行同时显示。
+- 字幕样式支持多套 Profile（内置「默认」「默认大字号」「大字号无底」+ 用户自定义命名方案），通过 `SubtitleStyleStore` 持久化并全局记住当前选用方案；每套方案包含字号（`14~32`，独立于系统 `fontScale`）、外观（半透明黑底 / 深黑底 / 无底黑边 / 黄字黑边）与底部位置（偏低 / 标准 / 偏高）。
+- 设置页「字幕样式」提供顶部 16:9 实时预览与新建/编辑/重命名/删除管理；播放页「媒体设置 → 字幕样式」支持边看画面边一键切换方案（切换后不自动关闭面板）。
 
 ### 首页筛选（v2）
 

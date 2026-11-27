@@ -393,4 +393,28 @@ class PlayerStateTest {
         assertTrue(0.25f in PLAYBACK_SPEEDS)
         assertEquals(listOf("2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
     }
+
+    @Test
+    fun openingSubtitleStylePanelKeepsSubtitlesVisibleWhileHidingControlsAndBackDismisses() {
+        val track = SubtitleTrack("zh", "zh", isAi = false, label = "中文", cues = listOf(SubtitleCue(0L, 1000L, "a")))
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(listOf(track))
+
+        state.openPanel(PlaybackPanel.SubtitleStyle)
+        assertEquals(PlaybackPanel.SubtitleStyle, state.panel)
+        assertTrue(state.showSubtitles)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+        assertTrue(state.showSubtitles)
+    }
 }

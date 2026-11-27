@@ -244,8 +244,7 @@ private class JsonReader(private val input: String) {
         pos++
         val sb = StringBuilder()
         while (pos < input.length) {
-            val ch = input[pos++]
-            when (ch) {
+            when (val ch = input[pos++]) {
                 '"' -> return sb.toString()
                 '\\' -> {
                     if (pos >= input.length) throw IllegalArgumentException("Unterminated escape")

@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,10 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.n0ull140.localbiliplayer.cache.CacheRepository
+import com.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
 import com.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
+import com.n0ull140.localbiliplayer.player.SubtitleStyleStore
 
 private data class Choice(val label: String, val value: String)
 
@@ -52,12 +55,15 @@ fun SettingsScreen(
     repository: CacheRepository,
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
+    subtitleStyleStore: SubtitleStyleStore,
+    onOpenSubtitleStyle: () -> Unit,
     onOpenVerify: () -> Unit,
     onBack: () -> Unit,
 ) {
     var dialogItem by remember { mutableStateOf<SettingItem?>(null) }
     var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
     var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
+    val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
     var showClearProgressDialog by remember { mutableStateOf(false) }
 
@@ -129,6 +135,11 @@ fun SettingsScreen(
                         playerSettings.subtitlesEnabled = enabled
                     },
                 ),
+            )
+            ListItem(
+                headlineContent = { Text("字幕样式") },
+                supportingContent = { Text(SubtitleStyleDefaults.summary(subtitleStyleState.activeProfile)) },
+                modifier = Modifier.clickable { onOpenSubtitleStyle() },
             )
             ListItem(
                 headlineContent = { Text("自动续播") },
