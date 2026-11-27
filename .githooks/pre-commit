@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+staged_kt=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -- '*.kt' '*.kts')
+if [ -z "$staged_kt" ]; then
+    exit 0
+fi
+
+# 1. 部分暂存（同一文件既有已暂存又有未暂存改动）无法安全自动重暂存，始终拦截
+partial_kt=""
+while IFS= read -r file; do
+    if [ -n "$file" ]; then
+        if ! git --literal-pathspecs diff --quiet -- "$file"; then
+            partial_kt="${partial_kt}${file}
+"
+        fi
+    fi
+done <<EOF
+$staged_kt
+EOF
+
+if [ -n "$partial_kt" ]; then
+    echo "pre-commit: 以下已暂存 Kotlin 文件同时存在未暂存改动（部分暂存），无法安全自动重暂存，请先完整暂存或 stash 后再提交：" >&2
+    printf '%s' "$partial_kt" >&2
+    exit 1
+fi
+
+# 2. 其他未暂存或未跟踪 Kotlin 文件：默认中止并提示 KTLINT_FORMAT_ALL=1，显式开启后允许全工程改写
+allow_all=${KTLINT_FORMAT_ALL:-0}
+if [ "$allow_all" != "1" ]; then
+    unstaged_kt=$(git -c core.quotepath=false diff --name-only -- '*.kt' '*.kts')
+    untracked_kt=$(git -c core.quotepath=false ls-files --others --exclude-standard -- '*.kt' '*.kts')
+    if [ -n "$unstaged_kt" ] || [ -n "$untracked_kt" ]; then
+        echo "pre-commit: 工作区存在其他未暂存或未跟踪的 Kotlin 文件，默认中止以避免全工程 ktlintFormat 改写未暂存内容：" >&2
+        if [ -n "$unstaged_kt" ]; then
+            printf '%s\n' "$unstaged_kt" >&2
+        fi
+        if [ -n "$untracked_kt" ]; then
+            printf '%s\n' "$untracked_kt" >&2
+        fi
+        echo "提示：请先暂存或 git stash -u；如需允许全工程 ktlintFormat（仅重新暂存本次已暂存文件），请设置环境变量 KTLINT_FORMAT_ALL=1 后再提交。" >&2
+        exit 1
+    fi
+fi
+
+./gradlew ktlintFormat --quiet
+
+while IFS= read -r file; do
+    if [ -n "$file" ] && [ -f "$file" ]; then
+        git --literal-pathspecs add -- "$file"
+    fi
+done <<EOF
+$staged_kt
+EOF
+
+./gradlew ktlintCheck --quiet
