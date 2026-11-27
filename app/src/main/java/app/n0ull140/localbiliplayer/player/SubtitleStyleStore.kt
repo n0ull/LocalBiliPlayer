@@ -1,6 +1,7 @@
 package app.n0ull140.localbiliplayer.player
 
 import android.content.Context
+import app.n0ull140.localbiliplayer.model.SimpleJsonReader
 import app.n0ull140.localbiliplayer.model.SubtitleAppearance
 import app.n0ull140.localbiliplayer.model.SubtitlePosition
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
@@ -12,6 +13,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -39,23 +41,25 @@ class SubtitleStyleStore internal constructor(
     private val writeRaw: (String) -> Unit,
     private val idGenerator: () -> String = { "custom_${UUID.randomUUID()}" },
     asyncLoad: Boolean = false,
+    ioExecutor: Executor = DISK_IO_EXECUTOR,
 ) {
-    constructor(context: Context) : this(
-        readRaw = {
-            try {
-                val file = File(context.filesDir, FILE_NAME)
-                if (file.exists()) file.readText() else null
-            } catch (_: IOException) {
-                null
-            }
-        },
+    internal constructor(
+        storageFile: File,
+        idGenerator: () -> String = { "custom_${UUID.randomUUID()}" },
+        ioExecutor: Executor = DISK_IO_EXECUTOR,
+    ) : this(
+        readRaw = { readSubtitleStyleFile(storageFile) },
         writeRaw = { payload ->
-            DISK_IO_EXECUTOR.execute {
-                writeDiskPayload(context, payload)
+            ioExecutor.execute {
+                writeSubtitleStyleFile(storageFile, payload)
             }
         },
+        idGenerator = idGenerator,
         asyncLoad = true,
+        ioExecutor = ioExecutor,
     )
+
+    constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
 
     private val lock = Any()
     private var hasMutated = false
@@ -73,7 +77,7 @@ class SubtitleStyleStore internal constructor(
 
     init {
         if (asyncLoad) {
-            DISK_IO_EXECUTOR.execute {
+            ioExecutor.execute {
                 applyLoadedData(decodeSubtitleStyleData(readRaw()))
             }
         }
@@ -251,11 +255,16 @@ class SubtitleStyleStore internal constructor(
             Thread(runnable, "subtitle-style-io").apply { isDaemon = true }
         }
 
-        fun writeDiskPayload(context: Context, payload: String) {
+        fun readSubtitleStyleFile(target: File): String? = try {
+            if (target.exists()) target.readText() else null
+        } catch (_: IOException) {
+            null
+        }
+
+        fun writeSubtitleStyleFile(target: File, payload: String) {
             try {
-                val target = File(context.filesDir, FILE_NAME)
                 target.parentFile?.mkdirs()
-                val temp = File(context.filesDir, "$FILE_NAME.tmp")
+                val temp = File("${target.path}.tmp")
                 temp.writeText(payload)
                 if (!temp.renameTo(target)) {
                     target.writeText(payload)
@@ -297,7 +306,7 @@ internal fun decodeSubtitleStyleData(rawJson: String?): SubtitleStyleDiskData {
     )
     if (rawJson.isNullOrBlank()) return fallback
     val root = try {
-        StyleJsonReader(rawJson).parseDocument() as? Map<*, *> ?: return fallback
+        SimpleJsonReader(rawJson, maxNestingDepth = 16).parseDocument() as? Map<*, *> ?: return fallback
     } catch (_: IllegalArgumentException) {
         return fallback
     }
@@ -360,216 +369,4 @@ private fun StringBuilder.appendJsonString(value: String) {
         }
     }
     append('"')
-}
-
-// 轻量 RFC-8259 JSON 读取器，供纯 JVM 单元测试与字幕样式本地配置使用。
-private class StyleJsonReader(private val input: String) {
-    private var pos = 0
-    private var depth = 0
-
-    fun parseDocument(): Any? {
-        skipWhitespace()
-        val value = readValue()
-        skipWhitespace()
-        if (pos != input.length) {
-            throw IllegalArgumentException("Unexpected trailing content at index $pos")
-        }
-        return value
-    }
-
-    private fun readValue(): Any? {
-        skipWhitespace()
-        if (pos >= input.length) throw IllegalArgumentException("Unexpected end of JSON")
-        return when (val ch = input[pos]) {
-            '{' -> readObject()
-            '[' -> readArray()
-            '"' -> readString()
-            't', 'f' -> readBoolean()
-            'n' -> readNull()
-            '-', in '0'..'9' -> readNumber()
-            else -> throw IllegalArgumentException("Unexpected character '$ch' at index $pos")
-        }
-    }
-
-    private fun readObject(): Map<String, Any?> {
-        if (depth >= MAX_NESTING_DEPTH) {
-            throw IllegalArgumentException("JSON nesting depth exceeds $MAX_NESTING_DEPTH")
-        }
-        depth++
-        return try {
-            readObjectBody()
-        } finally {
-            depth--
-        }
-    }
-
-    private fun readObjectBody(): Map<String, Any?> {
-        pos++
-        skipWhitespace()
-        val map = linkedMapOf<String, Any?>()
-        if (pos < input.length && input[pos] == '}') {
-            pos++
-            return map
-        }
-        while (true) {
-            skipWhitespace()
-            if (pos >= input.length || input[pos] != '"') {
-                throw IllegalArgumentException("Expected string key at index $pos")
-            }
-            val key = readString()
-            skipWhitespace()
-            if (pos >= input.length || input[pos] != ':') {
-                throw IllegalArgumentException("Expected ':' at index $pos")
-            }
-            pos++
-            map[key] = readValue()
-            skipWhitespace()
-            if (pos >= input.length) throw IllegalArgumentException("Unterminated object")
-            when (input[pos]) {
-                ',' -> pos++
-                '}' -> {
-                    pos++
-                    return map
-                }
-                else -> throw IllegalArgumentException("Expected ',' or '}' at index $pos")
-            }
-        }
-    }
-
-    private fun readArray(): List<Any?> {
-        if (depth >= MAX_NESTING_DEPTH) {
-            throw IllegalArgumentException("JSON nesting depth exceeds $MAX_NESTING_DEPTH")
-        }
-        depth++
-        return try {
-            readArrayBody()
-        } finally {
-            depth--
-        }
-    }
-
-    private fun readArrayBody(): List<Any?> {
-        pos++
-        skipWhitespace()
-        val list = mutableListOf<Any?>()
-        if (pos < input.length && input[pos] == ']') {
-            pos++
-            return list
-        }
-        while (true) {
-            list += readValue()
-            skipWhitespace()
-            if (pos >= input.length) throw IllegalArgumentException("Unterminated array")
-            when (input[pos]) {
-                ',' -> pos++
-                ']' -> {
-                    pos++
-                    return list
-                }
-                else -> throw IllegalArgumentException("Expected ',' or ']' at index $pos")
-            }
-        }
-    }
-
-    private fun readString(): String {
-        pos++
-        val sb = StringBuilder()
-        while (pos < input.length) {
-            when (val ch = input[pos++]) {
-                '"' -> return sb.toString()
-                '\\' -> {
-                    if (pos >= input.length) throw IllegalArgumentException("Unterminated escape")
-                    when (val esc = input[pos++]) {
-                        '"', '\\', '/' -> sb.append(esc)
-                        'b' -> sb.append(0x08.toChar())
-                        'f' -> sb.append(0x0C.toChar())
-                        'n' -> sb.append('\n')
-                        'r' -> sb.append('\r')
-                        't' -> sb.append('\t')
-                        'u' -> {
-                            if (pos + 4 > input.length) {
-                                throw IllegalArgumentException("Incomplete unicode escape at $pos")
-                            }
-                            val hex = input.substring(pos, pos + 4)
-                            if (!hex.all(::isHexDigit)) {
-                                throw IllegalArgumentException("Invalid unicode escape: $hex")
-                            }
-                            sb.append(hex.toInt(16).toChar())
-                            pos += 4
-                        }
-                        else -> throw IllegalArgumentException("Invalid escape at index $pos")
-                    }
-                }
-                else -> {
-                    if (ch.code < 0x20) {
-                        throw IllegalArgumentException("Unescaped control character at index $pos")
-                    }
-                    sb.append(ch)
-                }
-            }
-        }
-        throw IllegalArgumentException("Unterminated string")
-    }
-
-    private fun readNumber(): Number {
-        val start = pos
-        if (input[pos] == '-') pos++
-        if (pos >= input.length) throw IllegalArgumentException("Invalid number at $start")
-        if (input[pos] == '0') {
-            pos++
-        } else if (input[pos] in '1'..'9') {
-            while (pos < input.length && input[pos] in '0'..'9') pos++
-        } else {
-            throw IllegalArgumentException("Invalid number at $start")
-        }
-        if (pos < input.length && input[pos] == '.') {
-            pos++
-            if (pos >= input.length || input[pos] !in '0'..'9') {
-                throw IllegalArgumentException("Invalid fraction at $pos")
-            }
-            while (pos < input.length && input[pos] in '0'..'9') pos++
-        }
-        if (pos < input.length && (input[pos] == 'e' || input[pos] == 'E')) {
-            pos++
-            if (pos < input.length && (input[pos] == '+' || input[pos] == '-')) pos++
-            if (pos >= input.length || input[pos] !in '0'..'9') {
-                throw IllegalArgumentException("Invalid exponent at $pos")
-            }
-            while (pos < input.length && input[pos] in '0'..'9') pos++
-        }
-        val raw = input.substring(start, pos)
-        return raw.toDoubleOrNull() ?: throw IllegalArgumentException("Invalid number: $raw")
-    }
-
-    private fun readBoolean(): Boolean = when {
-        input.startsWith("true", pos) -> {
-            pos += 4
-            true
-        }
-        input.startsWith("false", pos) -> {
-            pos += 5
-            false
-        }
-        else -> throw IllegalArgumentException("Invalid boolean at index $pos")
-    }
-
-    private fun readNull(): Any? {
-        if (input.startsWith("null", pos)) {
-            pos += 4
-            return null
-        }
-        throw IllegalArgumentException("Invalid null at index $pos")
-    }
-
-    private fun isHexDigit(ch: Char): Boolean =
-        ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
-
-    private fun skipWhitespace() {
-        while (pos < input.length && input[pos] in WHITESPACE) pos++
-    }
-
-    private companion object {
-        const val MAX_NESTING_DEPTH = 16
-        val WHITESPACE = charArrayOf(' ', '\t', '\r', '\n')
-    }
 }

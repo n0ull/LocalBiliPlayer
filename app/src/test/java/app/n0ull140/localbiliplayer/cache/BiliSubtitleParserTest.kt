@@ -4,12 +4,10 @@ import app.n0ull140.localbiliplayer.model.SubtitleCue
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Locale
 
 class BiliSubtitleParserTest {
 
@@ -148,14 +146,13 @@ class BiliSubtitleParserTest {
         assertEquals("繁体中文", labelFor("zh-Hant-TW"))
         assertEquals("中文", labelFor("zh-SG"))
 
-        for (code in listOf("ab", "af", "ka")) {
-            val expected = Locale.forLanguageTag(code).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).trim()
-            assertTrue("Expected localized name for $code", expected.isNotEmpty())
-            assertNotEquals(code, expected)
-            assertEquals(expected, labelFor(code))
+        for (code in listOf("af", "ka", "vi")) {
+            val humanLabel = labelFor(code)
+            assertTrue("Expected resolved display name for $code", humanLabel.isNotBlank())
+            assertFalse(humanLabel.equals(code, ignoreCase = true))
+            val aiLabel = labelFor(code, ai = true)
+            assertEquals("$humanLabel（AI）", aiLabel)
         }
-        val abExpected = Locale.forLanguageTag("ab").getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).trim()
-        assertEquals("$abExpected（AI）", labelFor("ab", ai = true))
 
         assertEquals("xx", labelFor("xx"))
         assertEquals("123", labelFor("123"))

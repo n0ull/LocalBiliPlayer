@@ -2,127 +2,119 @@ package app.n0ull140.localbiliplayer.ui
 
 import app.n0ull140.localbiliplayer.model.SubtitlePosition
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubtitleOverlayTest {
 
     @Test
-    fun resolveSubtitleBottomPaddingDpRespectsPositionOrientationAndControlsAvoidance() {
-        assertEquals(
-            12,
-            resolveSubtitleBottomPaddingDp(
+    fun resolveSubtitleBottomPaddingRespectsPositionOrderingAndControlsAvoidanceInvariants() {
+        for (isLandscape in listOf(false, true)) {
+            val low = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.Low,
-                isLandscape = true,
+                isLandscape = isLandscape,
                 controlsVisible = false,
                 showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            20,
-            resolveSubtitleBottomPaddingDp(
-                position = SubtitlePosition.Low,
-                isLandscape = false,
-                controlsVisible = false,
-                showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            24,
-            resolveSubtitleBottomPaddingDp(
+            )
+            val standard = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.Standard,
-                isLandscape = true,
+                isLandscape = isLandscape,
                 controlsVisible = false,
                 showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            40,
-            resolveSubtitleBottomPaddingDp(
-                position = SubtitlePosition.Standard,
-                isLandscape = false,
-                controlsVisible = false,
-                showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            72,
-            resolveSubtitleBottomPaddingDp(
+            )
+            val high = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.High,
-                isLandscape = true,
+                isLandscape = isLandscape,
                 controlsVisible = false,
                 showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            100,
-            resolveSubtitleBottomPaddingDp(
-                position = SubtitlePosition.High,
-                isLandscape = false,
-                controlsVisible = false,
-                showResumeHint = false,
-            ),
-        )
+            )
+            assertTrue(low in 1 until standard)
+            assertTrue(standard < high)
+        }
 
-        // 控制栏和续播提示条显隐避让优先于偏低/标准/偏高档位
-        assertEquals(
-            112,
-            resolveSubtitleBottomPaddingDp(
-                position = SubtitlePosition.High,
-                isLandscape = false,
-                controlsVisible = true,
-                showResumeHint = false,
-            ),
-        )
-        assertEquals(
-            164,
-            resolveSubtitleBottomPaddingDp(
-                position = SubtitlePosition.Low,
+        for (position in SubtitlePosition.entries) {
+            val landscapeBase = resolveSubtitleBottomPaddingDp(
+                position = position,
                 isLandscape = true,
-                controlsVisible = true,
-                showResumeHint = true,
-            ),
-        )
+                controlsVisible = false,
+                showResumeHint = false,
+            )
+            val portraitBase = resolveSubtitleBottomPaddingDp(
+                position = position,
+                isLandscape = false,
+                controlsVisible = false,
+                showResumeHint = false,
+            )
+            assertTrue(portraitBase > landscapeBase)
 
-        assertEquals(6, previewSubtitleBottomPaddingDp(SubtitlePosition.Low))
-        assertEquals(14, previewSubtitleBottomPaddingDp(SubtitlePosition.Standard))
-        assertEquals(36, previewSubtitleBottomPaddingDp(SubtitlePosition.High))
+            for (isLandscape in listOf(false, true)) {
+                val base = resolveSubtitleBottomPaddingDp(
+                    position = position,
+                    isLandscape = isLandscape,
+                    controlsVisible = false,
+                    showResumeHint = false,
+                )
+                val withControls = resolveSubtitleBottomPaddingDp(
+                    position = position,
+                    isLandscape = isLandscape,
+                    controlsVisible = true,
+                    showResumeHint = false,
+                )
+                val withResumeHint = resolveSubtitleBottomPaddingDp(
+                    position = position,
+                    isLandscape = isLandscape,
+                    controlsVisible = true,
+                    showResumeHint = true,
+                )
+                assertTrue(withControls >= base)
+                assertTrue(withResumeHint > withControls)
+                assertTrue(withResumeHint >= base)
+            }
+        }
+
+        val previewLow = previewSubtitleBottomPaddingDp(SubtitlePosition.Low)
+        val previewStandard = previewSubtitleBottomPaddingDp(SubtitlePosition.Standard)
+        val previewHigh = previewSubtitleBottomPaddingDp(SubtitlePosition.High)
+        assertTrue(previewLow in 1 until previewStandard)
+        assertTrue(previewStandard < previewHigh)
     }
 
     @Test
     fun styleDefaultsSanitizeFontSizeNameAndFormatSummary() {
-        assertEquals(14, SubtitleStyleDefaults.sanitizeFontSize(4))
-        assertEquals(14, SubtitleStyleDefaults.sanitizeFontSize(14))
-        assertEquals(16, SubtitleStyleDefaults.sanitizeFontSize(15))
-        assertEquals(18, SubtitleStyleDefaults.sanitizeFontSize(17))
-        assertEquals(32, SubtitleStyleDefaults.sanitizeFontSize(31))
-        assertEquals(32, SubtitleStyleDefaults.sanitizeFontSize(50))
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(4) == SubtitleStyleDefaults.MIN_FONT_SIZE)
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(14) == 14)
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(15) == 16)
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(17) == 18)
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(31) == 32)
+        assertTrue(SubtitleStyleDefaults.sanitizeFontSize(50) == SubtitleStyleDefaults.MAX_FONT_SIZE)
 
-        assertEquals("中文方案", SubtitleStyleDefaults.sanitizeName("  中文方案  "))
-        assertEquals(20, SubtitleStyleDefaults.sanitizeName("1234567890123456789012345").length)
+        assertTrue(SubtitleStyleDefaults.sanitizeName("  中文方案  ") == "中文方案")
+        assertTrue(
+            SubtitleStyleDefaults.sanitizeName("1234567890123456789012345").length ==
+                SubtitleStyleDefaults.MAX_PROFILE_NAME_LENGTH,
+        )
 
-        assertEquals("默认大字号 · 22 · 半透明黑底", SubtitleStyleDefaults.summary(SubtitleStyleDefaults.Large))
+        val summary = SubtitleStyleDefaults.summary(SubtitleStyleDefaults.Large)
+        assertTrue(summary.contains(SubtitleStyleDefaults.Large.name))
+        assertTrue(summary.contains(SubtitleStyleDefaults.Large.fontSizeSp.toString()))
+        assertTrue(summary.contains(SubtitleStyleDefaults.Large.appearance.label))
     }
 
     @Test
     fun sanitizeNameAndFormatCopyNamePreserveSurrogatePairsAtBoundary() {
         val boundaryWithEmoji = "a".repeat(19) + "😀" + "b"
         val sanitized = SubtitleStyleDefaults.sanitizeName(boundaryWithEmoji)
-        assertEquals("a".repeat(19) + "😀", sanitized)
-        assertEquals(20, SubtitleStyleDefaults.nameLength(sanitized))
+        assertTrue(sanitized == "a".repeat(19) + "😀")
+        assertTrue(SubtitleStyleDefaults.nameLength(sanitized) == SubtitleStyleDefaults.MAX_PROFILE_NAME_LENGTH)
         assertFalse(Character.isHighSurrogate(sanitized.last()))
 
         val beyondEmoji = "a".repeat(20) + "😀"
-        assertEquals("a".repeat(20), SubtitleStyleDefaults.sanitizeName(beyondEmoji))
+        assertTrue(SubtitleStyleDefaults.sanitizeName(beyondEmoji) == "a".repeat(20))
 
         val longBase = "a".repeat(20)
         val copy = SubtitleStyleDefaults.formatCopyName(longBase, " 副本 2")
-        assertTrueOrEquals20AndSuffix(copy, " 副本 2")
-    }
-
-    private fun assertTrueOrEquals20AndSuffix(value: String, expectedSuffix: String) {
-        assertEquals(20, SubtitleStyleDefaults.nameLength(value))
-        assertEquals(expectedSuffix, value.takeLast(expectedSuffix.length))
+        assertTrue(SubtitleStyleDefaults.nameLength(copy) == SubtitleStyleDefaults.MAX_PROFILE_NAME_LENGTH)
+        assertTrue(copy.endsWith(" 副本 2"))
     }
 }

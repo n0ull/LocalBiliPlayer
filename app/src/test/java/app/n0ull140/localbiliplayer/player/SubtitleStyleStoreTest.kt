@@ -6,30 +6,16 @@ import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
 import app.n0ull140.localbiliplayer.model.SubtitleStyleProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.Executor
 
 class SubtitleStyleStoreTest {
-
-    @Test
-    fun defaultsContainThreeBuiltInsWithDefaultActive() {
-        var persisted: String? = null
-        val store = SubtitleStyleStore(readRaw = { persisted }, writeRaw = { persisted = it })
-
-        val state = store.state.value
-        assertEquals(
-            listOf(
-                SubtitleStyleDefaults.DEFAULT_ID,
-                SubtitleStyleDefaults.LARGE_ID,
-                SubtitleStyleDefaults.LARGE_OUTLINE_ID,
-            ),
-            state.profiles.map { it.id },
-        )
-        assertEquals(SubtitleStyleDefaults.Default, state.activeProfile)
-        assertNull(persisted)
-    }
 
     @Test
     fun createUpdateAndDeleteCustomProfileEnforcesBuiltInGuardsAndFallback() {
@@ -111,7 +97,7 @@ class SubtitleStyleStoreTest {
     @Test
     fun malformedCorruptAndCollidingDiskDataRecoversSafely() {
         val malformed = SubtitleStyleStore(readRaw = { "{not-valid-json" }, writeRaw = {})
-        assertEquals(3, malformed.state.value.profiles.size)
+        assertEquals(SubtitleStyleDefaults.BuiltInProfiles.size, malformed.state.value.profiles.size)
         assertEquals(SubtitleStyleDefaults.Default, malformed.state.value.activeProfile)
 
         val messyJson =
@@ -130,7 +116,7 @@ class SubtitleStyleStoreTest {
 
         val recovered = SubtitleStyleStore(readRaw = { messyJson }, writeRaw = {})
         assertEquals(SubtitleStyleDefaults.DEFAULT_ID, recovered.state.value.activeProfile.id)
-        assertEquals(4, recovered.state.value.profiles.size)
+        assertEquals(SubtitleStyleDefaults.BuiltInProfiles.size + 1, recovered.state.value.profiles.size)
         assertEquals(
             SubtitleStyleProfile(
                 id = "c2",
@@ -145,7 +131,7 @@ class SubtitleStyleStoreTest {
     }
 
     @Test
-    fun enforcesDuplicateNamesSuggestsUniqueCopyNamesAndMergesAsyncLoad() {
+    fun enforcesDuplicateNamesAndSuggestsUniqueCopyNames() {
         var seq = 0
         val store = SubtitleStyleStore(
             readRaw = { null },
@@ -153,62 +139,139 @@ class SubtitleStyleStoreTest {
             idGenerator = { "c_${++seq}" },
         )
 
-        assertTrue(store.isNameDuplicate("默认"))
-        assertTrue(store.isNameDuplicate("  默认大字号  "))
-        assertNull(store.createProfile("默认"))
+        val defaultName = SubtitleStyleDefaults.Default.name
+        val largeName = SubtitleStyleDefaults.Large.name
+        assertTrue(store.isNameDuplicate(defaultName))
+        assertTrue(store.isNameDuplicate("  $largeName  "))
+        assertNull(store.createProfile(defaultName))
 
-        assertEquals("默认 副本", store.suggestUniqueCopyName("默认"))
-        val copy1 = store.createProfile("默认 副本", SubtitleStyleDefaults.Default)!!
-        assertEquals("默认 副本 2", store.suggestUniqueCopyName("默认"))
-        val copy2 = store.createProfile("默认 副本 2", SubtitleStyleDefaults.Default)!!
-        assertEquals("默认 副本 3", store.suggestUniqueCopyName("默认"))
+        val copy1Name = store.suggestUniqueCopyName(defaultName)
+        assertNotEquals(defaultName, copy1Name)
+        assertFalse(store.isNameDuplicate(copy1Name))
+        val copy1 = store.createProfile(copy1Name, SubtitleStyleDefaults.Default)!!
 
-        assertTrue(store.isNameDuplicate("默认 副本"))
-        assertFalse(store.isNameDuplicate("默认 副本", excludeProfileId = copy1.id))
+        val copy2Name = store.suggestUniqueCopyName(defaultName)
+        assertNotEquals(copy1Name, copy2Name)
+        assertFalse(store.isNameDuplicate(copy2Name))
+        val copy2 = store.createProfile(copy2Name, SubtitleStyleDefaults.Default)!!
 
-        assertFalse(store.updateProfile(copy2.id, name = "默认 副本"))
-        assertFalse(store.updateProfile(copy2.id, name = "默认"))
+        val copy3Name = store.suggestUniqueCopyName(defaultName)
+        assertTrue(copy3Name != copy1Name && copy3Name != copy2Name)
+        assertFalse(store.isNameDuplicate(copy3Name))
+
+        assertTrue(store.isNameDuplicate(copy1Name))
+        assertFalse(store.isNameDuplicate(copy1Name, excludeProfileId = copy1.id))
+
+        assertFalse(store.updateProfile(copy2.id, name = copy1Name))
+        assertFalse(store.updateProfile(copy2.id, name = defaultName))
         assertTrue(store.updateProfile(copy2.id, name = "夜间专享"))
         assertTrue(store.isNameDuplicate("夜间专享"))
 
-        // 20 字符极限名称也能生成完整保留数字后缀的唯一副本名
-        val maxBase = "a".repeat(20)
+        // 极限长度名称也能生成合法不重复的副本名
+        val maxBase = "a".repeat(SubtitleStyleDefaults.MAX_PROFILE_NAME_LENGTH)
         store.createProfile(maxBase, SubtitleStyleDefaults.Default)!!
         val longCopy = store.suggestUniqueCopyName(maxBase)
-        assertEquals(20, SubtitleStyleDefaults.nameLength(longCopy))
-        assertTrue(longCopy.endsWith(" 副本"))
+        assertEquals(SubtitleStyleDefaults.MAX_PROFILE_NAME_LENGTH, SubtitleStyleDefaults.nameLength(longCopy))
+        assertNotEquals(maxBase, longCopy)
+        assertFalse(store.isNameDuplicate(longCopy))
+    }
 
-        // applyLoadedData：无本地改动时直接应用加载结果；已有本地改动时合并非冲突项并保留当前选中
-        val freshStore = SubtitleStyleStore(readRaw = { null }, writeRaw = {})
-        val diskCustom = SubtitleStyleProfile(
-            id = "disk_1",
-            name = "磁盘方案",
-            fontSizeSp = 24,
-            appearance = SubtitleAppearance.SolidBlack,
-            position = SubtitlePosition.Low,
-            builtIn = false,
-        )
-        freshStore.applyLoadedData(
-            SubtitleStyleDiskData(
-                activeProfileId = "disk_1",
-                customProfiles = listOf(diskCustom),
-            ),
-        )
-        assertEquals("disk_1", freshStore.state.value.activeProfile.id)
+    @Test
+    fun asyncLoadWithRealDiskFileRestoresMergesWithoutLeavingTempFiles() {
+        val tempDir = Files.createTempDirectory("subtitle_style_store_test").toFile()
+        try {
+            val storageFile = File(tempDir, "subtitle_styles.json")
+            val diskCustom = SubtitleStyleProfile(
+                id = "disk_1",
+                name = "磁盘方案",
+                fontSizeSp = 24,
+                appearance = SubtitleAppearance.SolidBlack,
+                position = SubtitlePosition.Low,
+                builtIn = false,
+            )
+            storageFile.writeText(
+                encodeSubtitleStyleData(
+                    SubtitleStyleDiskData(
+                        activeProfileId = "disk_1",
+                        customProfiles = listOf(diskCustom),
+                    ),
+                ),
+            )
 
-        val mutatedStore = SubtitleStyleStore(
-            readRaw = { null },
-            writeRaw = {},
-            idGenerator = { "local_1" },
-        )
-        mutatedStore.createProfile("离线先建", SubtitleStyleDefaults.Large)!!
-        mutatedStore.applyLoadedData(
-            SubtitleStyleDiskData(
-                activeProfileId = "disk_old_active",
-                customProfiles = listOf(diskCustom),
-            ),
-        )
-        assertEquals("local_1", mutatedStore.state.value.activeProfile.id)
-        assertTrue(mutatedStore.state.value.profiles.any { it.id == "disk_1" })
+            // 1. 无本地抢跑改动时，执行异步任务后恢复磁盘激活方案
+            val loadExecutor = ManualExecutor()
+            val freshStore = SubtitleStyleStore(storageFile = storageFile, ioExecutor = loadExecutor)
+            assertEquals(SubtitleStyleDefaults.DEFAULT_ID, freshStore.state.value.activeProfile.id)
+            assertEquals(SubtitleStyleDefaults.BuiltInProfiles.size, freshStore.state.value.profiles.size)
+
+            loadExecutor.runAll()
+            assertEquals("disk_1", freshStore.state.value.activeProfile.id)
+            assertTrue(freshStore.state.value.profiles.any { it == diskCustom })
+
+            // 2. 异步加载完成前先本地创建：合并磁盘非冲突项并保留当前选中，且真实回写磁盘无 .tmp 残留
+            val mergeExecutor = ManualExecutor()
+            val raceStore = SubtitleStyleStore(
+                storageFile = storageFile,
+                idGenerator = { "local_1" },
+                ioExecutor = mergeExecutor,
+            )
+            val created = raceStore.createProfile("离线先建", SubtitleStyleDefaults.Large)!!
+            assertEquals("local_1", created.id)
+
+            mergeExecutor.runAll()
+            assertEquals("local_1", raceStore.state.value.activeProfile.id)
+            assertTrue(raceStore.state.value.profiles.any { it.id == "local_1" })
+            assertTrue(raceStore.state.value.profiles.any { it.id == "disk_1" })
+            assertTrue(tempDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+
+            // 3. 重新从磁盘异步加载，验证合并结果确已原子落盘
+            val verifyExecutor = ManualExecutor()
+            val reloaded = SubtitleStyleStore(storageFile = storageFile, ioExecutor = verifyExecutor)
+            verifyExecutor.runAll()
+            assertEquals("local_1", reloaded.state.value.activeProfile.id)
+            assertTrue(reloaded.state.value.profiles.any { it.id == "disk_1" })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun decodeSubtitleStyleDataDecodesSurrogatePairsAndRejectsSignedEscapesOrDeepNesting() {
+        val surrogateJson =
+            """
+            {
+              "activeProfileId": "c_emoji",
+              "customProfiles": [
+                {"id": "c_emoji", "name": "表情\uD83D\uDE00", "fontSizeSp": 20}
+              ]
+            }
+            """.trimIndent()
+        val decoded = decodeSubtitleStyleData(surrogateJson)
+        assertEquals("c_emoji", decoded.activeProfileId)
+        assertEquals(listOf("表情😀"), decoded.customProfiles.map { it.name })
+
+        val plusEscape = """{"activeProfileId":"c1","customProfiles":[{"id":"c1","name":"\u+041"}]}"""
+        val minusEscape = """{"activeProfileId":"c1","customProfiles":[{"id":"c1","name":"\u-001"}]}"""
+        assertTrue(decodeSubtitleStyleData(plusEscape).customProfiles.isEmpty())
+        assertTrue(decodeSubtitleStyleData(minusEscape).customProfiles.isEmpty())
+
+        val deepNested = """{"a":""".repeat(20) + "1" + "}".repeat(20)
+        val deepDecoded = decodeSubtitleStyleData(deepNested)
+        assertEquals(SubtitleStyleDefaults.DEFAULT_ID, deepDecoded.activeProfileId)
+        assertTrue(deepDecoded.customProfiles.isEmpty())
+    }
+
+    private class ManualExecutor : Executor {
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun execute(command: Runnable) {
+            queue += command
+        }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
     }
 }

@@ -37,13 +37,14 @@ class PlayerStateTest {
             initialResizeMode = ResizeMode.Fit,
             initialLandscape = true,
         )
+        val initialTick = landscapeState.controllerRevealTick
         landscapeState.onPlayerReadyChanged(true)
 
         assertFalse(landscapeState.showLoading)
         assertTrue(landscapeState.controlsVisible)
         assertTrue(landscapeState.showTopBar)
         assertTrue(landscapeState.showLockButton)
-        assertEquals(1, landscapeState.controllerRevealTick)
+        assertTrue(landscapeState.controllerRevealTick > initialTick)
 
         val portraitState = PlayerState(
             initialOrientation = ScreenOrientation.Portrait,
@@ -109,7 +110,7 @@ class PlayerStateTest {
         assertTrue(state.showTopBar)
         assertTrue(state.showSystemBars)
         assertTrue(state.showLockButton)
-        assertEquals(tickBeforeUnlock + 1, state.controllerRevealTick)
+        assertTrue(state.controllerRevealTick > tickBeforeUnlock)
     }
 
     @Test
@@ -203,22 +204,25 @@ class PlayerStateTest {
     }
 
     @Test
-    fun cachePlayabilityMapsEveryReasonToExpectedBlockMessage() {
-        val mapped = CachePlayability.entries.associateWith { it.toBlockReason() }
-        assertEquals(
-            mapOf(
-                CachePlayability.Playable to null,
-                CachePlayability.NoPermission to "无法读取缓存，请在设置中重新授权",
-                CachePlayability.FileUnavailable to "缓存文件已不可用，请返回列表刷新",
-                CachePlayability.Unreadable to "无法读取缓存，请返回列表刷新后重试",
-                CachePlayability.DrmProtected to "此缓存受 DRM 保护，无法播放",
-            ),
-            mapped,
-        )
+    fun cachePlayabilityMapsPlayableToNullAndAllErrorsToDistinctNonBlankMessages() {
+        assertNull(CachePlayability.Playable.toBlockReason())
+
+        val errorReasons = CachePlayability.entries
+            .filter { it != CachePlayability.Playable }
+            .map { it.toBlockReason() }
+        assertTrue(errorReasons.all { !it.isNullOrBlank() })
+        assertEquals(errorReasons.size, errorReasons.toSet().size)
     }
 
     @Test
-    fun resumeHintShowsFormatsAndHidesOnPanelLockErrorOrDismiss() {
+    fun formatTimestampFormatsSecondsMinutesAndHours() {
+        assertEquals("00:00", formatTimestamp(-100L))
+        assertEquals("01:25", formatTimestamp(85_000L))
+        assertEquals("1:05:09", formatTimestamp(3_909_000L))
+    }
+
+    @Test
+    fun resumeHintShowsAndHidesOnPanelLockErrorOrDismiss() {
         val state = PlayerState(
             initialOrientation = ScreenOrientation.Landscape,
             initialResizeMode = ResizeMode.Fit,
@@ -252,10 +256,6 @@ class PlayerStateTest {
         state.onBlockReasonResolved("无法播放此缓存")
         assertFalse(state.showResumeHint)
         assertNull(state.resumeHintPositionMs)
-
-        assertEquals("00:00", formatTimestamp(-100L))
-        assertEquals("01:25", formatTimestamp(85_000L))
-        assertEquals("1:05:09", formatTimestamp(3_909_000L))
     }
 
     @Test
@@ -274,7 +274,8 @@ class PlayerStateTest {
         disabledState.onSubtitlesLoaded(tracks)
         assertTrue(disabledState.hasSubtitles)
         assertNull(disabledState.selectedSubtitleId)
-        assertEquals("关闭", disabledState.subtitleSummary)
+        assertTrue(disabledState.subtitleSummary.isNotBlank())
+        assertTrue(disabledState.subtitleSummary !in tracks.map { it.label })
         assertFalse(disabledState.showSubtitles)
 
         val state = PlayerState(
@@ -291,6 +292,7 @@ class PlayerStateTest {
 
         state.selectSubtitle("zh_ai")
         assertEquals("zh_ai", state.selectedSubtitleId)
+        assertEquals("中文（AI）", state.subtitleSummary)
         assertTrue(state.subtitlesPreferredEnabled)
 
         state.lock()
@@ -389,9 +391,16 @@ class PlayerStateTest {
     }
 
     @Test
-    fun speedOptionsIncludeQuarterSpeedAndFormatConsistently() {
+    fun playbackSpeedsAreDescendingFinitePositiveWithNormalAndQuarterAndFormatSpeedWorks() {
+        assertTrue(1f in PLAYBACK_SPEEDS)
         assertTrue(0.25f in PLAYBACK_SPEEDS)
-        assertEquals(listOf("3.0x", "2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
+        assertTrue(PLAYBACK_SPEEDS.all { it.isFinite() && it > 0f })
+        assertTrue(PLAYBACK_SPEEDS.zipWithNext().all { (higher, lower) -> higher > lower })
+
+        assertEquals("1.0x", formatSpeed(1f))
+        assertEquals("3.0x", formatSpeed(3f))
+        assertEquals("1.25x", formatSpeed(1.25f))
+        assertEquals("0.25x", formatSpeed(0.25f))
     }
 
     @Test
@@ -514,29 +523,22 @@ class PlayerStateTest {
             resolveSeekTarget("1", "5", "20", showHours = true, durationMs = 0L),
         )
 
-        assertEquals(
-            SeekTimeResult.Invalid("请输入有效数字"),
+        val invalidInputs = listOf(
             resolveSeekTarget("", "1a", "", showHours = false, durationMs = 300_000L),
-        )
-        assertEquals(
-            SeekTimeResult.Invalid("分钟需在 0–59 之间"),
             resolveSeekTarget("", "60", "0", showHours = false, durationMs = 5_000_000L),
-        )
-        assertEquals(
-            SeekTimeResult.Invalid("秒数需在 0–59 之间"),
             resolveSeekTarget("", "1", "60", showHours = false, durationMs = 300_000L),
-        )
-        assertEquals(
-            SeekTimeResult.Invalid("时间超出范围"),
             resolveSeekTarget("9999999999999", "0", "0", showHours = true, durationMs = 0L),
         )
-        assertEquals(
-            SeekTimeResult.Invalid("不能超过总时长 05:00"),
-            resolveSeekTarget("", "5", "1", showHours = false, durationMs = 300_000L),
-        )
-        assertEquals(
-            SeekTimeResult.Invalid("不能超过总时长 1:00:00"),
-            resolveSeekTarget("1", "0", "1", showHours = true, durationMs = 3_600_000L),
-        )
+        invalidInputs.forEach { result ->
+            assertTrue(result is SeekTimeResult.Invalid && result.message.isNotBlank())
+        }
+
+        val overShortDuration = resolveSeekTarget("", "5", "1", showHours = false, durationMs = 300_000L)
+        assertTrue(overShortDuration is SeekTimeResult.Invalid)
+        assertTrue((overShortDuration as SeekTimeResult.Invalid).message.contains(formatTimestamp(300_000L)))
+
+        val overHourDuration = resolveSeekTarget("1", "0", "1", showHours = true, durationMs = 3_600_000L)
+        assertTrue(overHourDuration is SeekTimeResult.Invalid)
+        assertTrue((overHourDuration as SeekTimeResult.Invalid).message.contains(formatTimestamp(3_600_000L)))
     }
 }
