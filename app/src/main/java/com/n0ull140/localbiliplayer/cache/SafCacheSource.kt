@@ -69,6 +69,7 @@ class SafCacheSource(
             indexUri = qnChildren[INDEX_JSON]?.let(::documentUri),
             coverUri = cChildren[COVER_JPG]?.let(::documentUri),
             subtitlesDirUri = subtitlesDir?.let(::documentUri),
+            partTitle = meta.partTitle,
         )
     }
 

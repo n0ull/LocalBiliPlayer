@@ -11,10 +11,9 @@ import java.io.File
  * 保存手动扫描的结果，供首页打开时读取。
  * 来源目录（SAF tree uri）或快照格式版本变化时缓存自动失效。
  */
-class ScanResultStore(private val context: Context) {
+class ScanResultStore internal constructor(private val file: File) {
 
-    private val file: File
-        get() = File(context.filesDir, FILE_NAME)
+    constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
 
     fun load(sourceUri: Uri): List<VideoItem>? {
         return try {
@@ -56,6 +55,7 @@ class ScanResultStore(private val context: Context) {
         .put(KEY_INDEX_URI, indexUri?.toString() ?: "")
         .put(KEY_COVER_URI, coverUri?.toString() ?: "")
         .put(KEY_SUBTITLES_DIR_URI, subtitlesDirUri?.toString() ?: "")
+        .put(KEY_PART_TITLE, partTitle)
 
     private fun JSONObject.toVideoItem(): VideoItem = VideoItem(
         aid = optString("aid"),
@@ -74,16 +74,18 @@ class ScanResultStore(private val context: Context) {
         indexUri = optString(KEY_INDEX_URI).ifEmpty { null }?.let(Uri::parse),
         coverUri = optString(KEY_COVER_URI).ifEmpty { null }?.let(Uri::parse),
         subtitlesDirUri = optString(KEY_SUBTITLES_DIR_URI).ifEmpty { null }?.let(Uri::parse),
+        partTitle = optString(KEY_PART_TITLE, ""),
     )
 
     private companion object {
         const val FILE_NAME = "scan_result.json"
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
         const val KEY_SCHEMA_VERSION = "schemaVersion"
         const val KEY_SOURCE = "sourceUri"
         const val KEY_VIDEOS = "videos"
         const val KEY_INDEX_URI = "indexUri"
         const val KEY_COVER_URI = "coverUri"
         const val KEY_SUBTITLES_DIR_URI = "subtitlesDirUri"
+        const val KEY_PART_TITLE = "partTitle"
     }
 }

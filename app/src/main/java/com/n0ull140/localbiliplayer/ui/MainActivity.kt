@@ -30,7 +30,10 @@ private sealed interface Screen {
     data object Settings : Screen
     data object SubtitleStyle : Screen
     data object Verify : Screen
-    data class Player(val video: VideoItem) : Screen
+    data class Player(
+        val video: VideoItem,
+        val parts: kotlin.collections.List<VideoItem> = listOf(video),
+    ) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -72,8 +75,10 @@ private fun AppNav(
     when (val current = screen) {
         Screen.List -> ListScreen(
             state = listState,
+            progressStore = progressStore,
+            autoResume = playerSettings.autoResume,
             onOpenSettings = { screen = Screen.Settings },
-            onOpenVideo = { screen = Screen.Player(it) },
+            onOpenVideo = { video, parts -> screen = Screen.Player(video, parts) },
         )
         Screen.Settings -> SettingsScreen(
             repository = repository,
@@ -95,6 +100,8 @@ private fun AppNav(
             settings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
+            parts = current.parts,
+            onSelectPart = { target -> screen = Screen.Player(target, current.parts) },
             onBack = { screen = Screen.List },
         )
     }

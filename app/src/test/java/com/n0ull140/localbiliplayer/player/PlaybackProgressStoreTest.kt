@@ -68,4 +68,49 @@ class PlaybackProgressStoreTest {
         assertEquals(0, store.count())
         assertNull(store.loadByKey("2_c2", durationMs = 120_000L))
     }
+
+    @Test
+    fun tracksLastPlayedCidPerAidWithoutPollutingProgressCount() {
+        val progress = linkedMapOf<String, Long>()
+        val lastCids = linkedMapOf<String, String>()
+        val store = PlaybackProgressStore(
+            readRaw = { key -> progress[key] },
+            writeRaw = { key, value ->
+                if (value == null) progress.remove(key) else progress[key] = value
+            },
+            clearRaw = { progress.clear() },
+            countRaw = { progress.size },
+            readLastCid = { aid -> lastCids[aid] },
+            writeLastCid = { aid, cid ->
+                if (cid == null) lastCids.remove(aid) else lastCids[aid] = cid
+            },
+            clearLastCids = { lastCids.clear() },
+        )
+
+        store.saveForPart(aid = "100", cid = "c_1", positionMs = 30_000L, durationMs = 120_000L)
+        assertEquals("c_1", store.lastPlayedCid("100"))
+        assertEquals(1, store.count())
+
+        store.saveForPart(aid = "100", cid = "c_2", positionMs = 45_000L, durationMs = 120_000L)
+        assertEquals("c_2", store.lastPlayedCid("100"))
+        assertEquals(2, store.count())
+
+        // 非最近播放 P 结束不会误清其他 P 记录下的 lastPlayedCid
+        store.saveForPart(aid = "100", cid = "c_1", positionMs = 120_000L, durationMs = 120_000L, ended = true)
+        assertEquals("c_2", store.lastPlayedCid("100"))
+
+        // 最近播放 P 播完或拖回开头时清空 lastPlayedCid
+        store.saveForPart(aid = "100", cid = "c_2", positionMs = 120_000L, durationMs = 120_000L, ended = true)
+        assertNull(store.lastPlayedCid("100"))
+        assertEquals(0, store.count())
+
+        store.saveForPart(aid = "200", cid = "c_9", positionMs = 20_000L, durationMs = 120_000L)
+        assertEquals("c_9", store.lastPlayedCid("200"))
+        store.clearPart(aid = "200", cid = "c_9")
+        assertNull(store.lastPlayedCid("200"))
+
+        store.saveForPart(aid = "200", cid = "c_9", positionMs = 20_000L, durationMs = 120_000L)
+        store.clearAll()
+        assertNull(store.lastPlayedCid("200"))
+    }
 }

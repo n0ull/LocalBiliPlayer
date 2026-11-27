@@ -36,13 +36,17 @@ private fun compareNumbers(
     value: (VideoItem) -> Long,
 ): Comparator<VideoItem> = compareBy(nullsLast(order)) { video -> value(video).takeIf { it > 0 } }
 
+internal fun createPinyinTextComparator(descending: Boolean): Comparator<String> {
+    val collator = Collator.getInstance(Locale.forLanguageTag("zh-u-co-pinyin"))
+    collator.strength = Collator.SECONDARY
+    val ascending = Comparator<String> { first, second -> collator.compare(first, second) }
+    return if (descending) ascending.reversed() else ascending
+}
+
 private fun compareText(
     descending: Boolean,
     value: (VideoItem) -> String,
 ): Comparator<VideoItem> {
-    val collator = Collator.getInstance(Locale.forLanguageTag("zh-u-co-pinyin"))
-    collator.strength = Collator.SECONDARY
-    val ascending = Comparator<String> { first, second -> collator.compare(first, second) }
-    val order = if (descending) ascending.reversed() else ascending
+    val order = createPinyinTextComparator(descending)
     return compareBy(nullsLast(order)) { video -> value(video).trim().ifEmpty { null } }
 }

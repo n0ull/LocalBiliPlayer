@@ -53,6 +53,11 @@ internal class ListState(
     }
     val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
     val visibleItems by derivedStateOf { filterLibraryItems(orderedItems, filter, titleQuery) }
+    val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video)) }
+    private val orderedGroups by derivedStateOf { sortVideoGroups(groups, sort) }
+    val visibleGroups by derivedStateOf { filterVideoGroups(orderedGroups, filter, titleQuery) }
+    var expandedAids by mutableStateOf<Set<String>>(emptySet())
+        private set
     var status by mutableStateOf(
         if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
     )
@@ -61,6 +66,10 @@ internal class ListState(
     private var directory: Uri? = null
     private var directoryJob: Job? = null
     private val resultLock = Mutex()
+
+    fun toggleGroupExpanded(aid: String) {
+        expandedAids = if (aid in expandedAids) expandedAids - aid else expandedAids + aid
+    }
 
     fun applyFilter(next: LibraryFilter) {
         if (filter == next) return
@@ -94,6 +103,7 @@ internal class ListState(
         if (directoryChanged) {
             directory = savedDirectory
             items = emptyList()
+            expandedAids = emptySet()
             filter = LibraryFilter.ALL
             sort = LibrarySort.NEWEST_FIRST
             titleSearch = null
@@ -168,7 +178,7 @@ internal fun filterLibraryItems(
     }
 }
 
-private fun formatDuration(ms: Long): String {
+internal fun formatDuration(ms: Long): String {
     val totalSeconds = ms / 1000
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

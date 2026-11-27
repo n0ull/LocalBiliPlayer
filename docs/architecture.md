@@ -11,7 +11,7 @@
 
 - 文件管理（浏览/复制/移动/删除缓存）——由 B站客户端负责。
 - 通用视频文件导入。
-- 弹幕、分 P 合并、合集——**v2**。
+- 弹幕、播放列表与自动连播、单视频时间轴章节、合集——**v2**。
 - 加密（DRM）内容解密——遇到只标记「不可播」。
 
 ## 2. 已核实的关键事实
@@ -125,9 +125,15 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 ### 首页排序
 
 - 点击列表右上角显示的当前顺序，打开单选对话框。下载时间、时长、标题和 UP 主名称均支持正反序，默认最近下载优先。标题和 UP 主名称按中文拼音排序，英文字母忽略大小写。
-- `ListState` 用 `LibrarySort` 从完整列表派生顺序，搜索和筛选保留匹配条目的相对顺序。缺值排在末尾，同值沿用扫描快照中的顺序。快照按最近下载优先存储，旧快照可直接读取。
+- `ListState` 与 `LibraryGroup` 从完整列表派生按 `aid` 合并的分组并执行排序与筛选：组内分 P 固定按 `pageIndex` 升序；最近/最早下载分别取组内最大/最小 `timeCreateStamp`；时长取组内总时长；缺值排在末尾，同值沿用快照顺序。
 - 切换排序会回到列表顶部。播放返回和手动刷新保留选择，冷启动和切换目录恢复默认。
-- 各 P 作为独立缓存条目参与排序。**TODO** 有多 P 样本后再决定同一视频的各 P 如何连续排列，以及整组视频用哪个值排序。
+
+### 多 P 分集
+
+- `EntryJsonParser` 补充读取 `page_data.part` 到 `VideoItem.partTitle`；`ScanResultStore` 快照升至 v3（旧快照自动失效并引导重新扫描一次）。
+- 首页采用「同 `aid` 合并 + 就地展开」：同一 `aid` 下有多个 `c_<cid>` 时合并为 1 张卡片（封面左上显示 `NP`，总时长）；点卡片主体直接播放上次有续播记录的分 P（无记录则播 `pageIndex` 最小的首 P）；点右侧 `NP ▾` 按钮就地展开各分 P 子行直接选集。单缓存且 `pageIndex > 1` 的条目在标题下方显示 `P 序号 · 分 P 名`。
+- 搜索匹配主标题或任一分 P 名；筛选满足组内任一分 P 即保留该组。
+- 播放页针对多 P 视频在顶栏展示当前分 P 副标题及「选集」按钮（亦可在「更多选项 → 选集」打开面板），支持手动切 P 并通过外提 `PlaybackWindow` 避免切 P 触发竖屏闪屏。当前不做播完自动连播下一 P（待后续播放列表体系确立后再接）。
 
 ## 8. 数据模型
 
@@ -141,11 +147,15 @@ data class VideoItem(
     val qualityLabel: String,      // "1080P" / "1080P60" / "4K" ...
     val width: Int,
     val height: Int,
-    val page: Int,                 // 分 P 序号
-    val coverUri: Uri?,            // cover.jpg（可能缺失）
+    val pageIndex: Int,            // 分 P 序号
+    val timeCreateStamp: Long,
+    val playable: Boolean,
     val videoUri: Uri,             // video.m4s
     val audioUri: Uri,             // audio.m4s
-    val playable: Boolean,         // DRM 为 false
+    val indexUri: Uri?,            // index.json
+    val coverUri: Uri?,            // cover.jpg（可能缺失）
+    val subtitlesDirUri: Uri?,     // subtitles/（可能缺失）
+    val partTitle: String,         // page_data.part（可能为空）
 )
 ```
 
@@ -170,4 +180,4 @@ data class VideoItem(
 ## 10. 未决问题
 
 - **Shizuku 降级引导的具体流程**（首次运行如何提示、如何配对）——实现时细化。
-- 其余 v2 功能（弹幕/分 P 合并/合集）的具体形态——后续再议。
+- 其余 v2 功能（弹幕/播放列表与自动连播/单视频时间轴章节/合集）的具体形态——后续再议。

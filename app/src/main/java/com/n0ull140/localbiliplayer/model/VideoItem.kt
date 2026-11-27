@@ -23,6 +23,18 @@ data class VideoItem(
     val indexUri: Uri?,
     val coverUri: Uri?,
     val subtitlesDirUri: Uri? = null,
+    val partTitle: String = "",
 ) {
     val isPortrait: Boolean get() = height > width
+    val partDisplayLabel: String get() = formatPartDisplayLabel(pageIndex, title, partTitle)
+}
+
+fun formatPartDisplayLabel(pageIndex: Int, title: String, partTitle: String): String {
+    val cleanPart = partTitle.trim()
+    val cleanTitle = title.trim()
+    return if (cleanPart.isNotEmpty() && cleanPart != cleanTitle) {
+        "P$pageIndex · $cleanPart"
+    } else {
+        "P$pageIndex"
+    }
 }

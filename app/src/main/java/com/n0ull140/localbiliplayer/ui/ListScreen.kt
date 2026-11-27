@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +69,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -83,13 +85,16 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.n0ull140.localbiliplayer.R
 import com.n0ull140.localbiliplayer.model.VideoItem
+import com.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import kotlinx.coroutines.flow.drop
 
 @Composable
 internal fun ListScreen(
     state: ListState,
+    progressStore: PlaybackProgressStore,
+    autoResume: Boolean,
     onOpenSettings: () -> Unit,
-    onOpenVideo: (VideoItem) -> Unit,
+    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
 ) {
     LaunchedEffect(state) { state.showSavedDirectory() }
 
@@ -198,14 +203,16 @@ internal fun ListScreen(
         if (showVideoList) {
             val layoutDirection = LocalLayoutDirection.current
             LibraryVideos(
-                state,
+                state = state,
+                progressStore = progressStore,
+                autoResume = autoResume,
                 onOpenSort = {
                     finishTitleInput()
                     showSort = true
                 },
-                onOpenVideo = {
+                onOpenVideo = { video, parts ->
                     finishTitleInput()
-                    onOpenVideo(it)
+                    onOpenVideo(video, parts)
                 },
                 modifier = Modifier.padding(
                     start = padding.calculateStartPadding(layoutDirection),
@@ -228,11 +235,13 @@ internal fun ListScreen(
 @Composable
 private fun LibraryVideos(
     state: ListState,
+    progressStore: PlaybackProgressStore,
+    autoResume: Boolean,
     onOpenSort: () -> Unit,
-    onOpenVideo: (VideoItem) -> Unit,
+    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val visibleItems = state.visibleItems
+    val visibleGroups = state.visibleGroups
     Column(modifier.fillMaxSize().imePadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -240,9 +249,9 @@ private fun LibraryVideos(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val count = if (state.filter.isActive || state.hasSearchQuery) {
-                stringResource(R.string.library_filter_count, visibleItems.size, state.items.size)
+                stringResource(R.string.library_filter_count, visibleGroups.size, state.groups.size)
             } else {
-                stringResource(R.string.library_video_count, visibleItems.size)
+                stringResource(R.string.library_video_count, visibleGroups.size)
             }
             Text(
                 count,
@@ -281,7 +290,7 @@ private fun LibraryVideos(
                 modifier = Modifier.fillMaxSize(),
                 state = state.scrollState,
             ) {
-                if (visibleItems.isEmpty()) {
+                if (visibleGroups.isEmpty()) {
                     item(key = "no_matches") {
                         Column(
                             modifier = Modifier.fillParentMaxSize().padding(24.dp),
@@ -301,18 +310,39 @@ private fun LibraryVideos(
                         }
                     }
                 }
-                itemsIndexed(
-                    items = visibleItems,
-                    key = { _, item -> item.key },
-                    contentType = { _, _ -> "video" },
-                ) { index, item ->
+                visibleGroups.forEachIndexed { index, group ->
                     if (index > 0) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        item(key = "divider_${group.aid}", contentType = "divider") {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            )
+                        }
+                    }
+                    item(key = group.key, contentType = "video_group") {
+                        VideoGroupRow(
+                            group = group,
+                            expanded = group.aid in state.expandedAids,
+                            onPlay = {
+                                onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts)
+                            },
+                            onToggleExpand = { state.toggleGroupExpanded(group.aid) },
                         )
                     }
-                    VideoRow(item, onClick = { onOpenVideo(item.video) })
+                    if (group.isMultiPart && group.aid in state.expandedAids) {
+                        items(
+                            items = group.parts,
+                            key = { part -> "part_${part.aid}_${part.cid}" },
+                            contentType = { "video_part" },
+                        ) { part ->
+                            val resumeMs = if (autoResume) progressStore.load(part) else null
+                            VideoPartRow(
+                                part = part,
+                                resumePositionMs = resumeMs,
+                                onClick = { onOpenVideo(part, group.parts) },
+                            )
+                        }
+                    }
                 }
                 item {
                     val bottomInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -388,51 +418,112 @@ private fun LibraryEmptyState(status: LibraryStatus, onRefresh: () -> Unit, modi
 }
 
 @Composable
-private fun VideoRow(item: VideoListItem, onClick: () -> Unit) {
-    val video = item.video
+private fun VideoGroupRow(
+    group: VideoGroup,
+    expanded: Boolean,
+    onPlay: () -> Unit,
+    onToggleExpand: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(
                 onClickLabel = stringResource(R.string.library_play_video),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = onPlay,
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        VideoCover(video.coverUri, item.durationText)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        VideoCover(
+            coverUri = group.coverUri,
+            durationText = group.durationText,
+            partCount = if (group.isMultiPart) group.partCount else 1,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                video.title.ifBlank { stringResource(R.string.library_untitled_video) },
+                group.title.ifBlank { stringResource(R.string.library_untitled_video) },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (video.qualityLabel.isNotBlank()) {
-                    Text(
-                        video.qualityLabel,
-                        modifier = Modifier
-                            .widthIn(max = 68.dp)
-                            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(5.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            val singlePartBadge = group.singlePartBadge
+            if (singlePartBadge != null) {
+                Text(
+                    singlePartBadge,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (group.qualityLabel.isNotBlank()) {
+                        Text(
+                            group.qualityLabel,
+                            modifier = Modifier
+                                .widthIn(max = 68.dp)
+                                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (group.ownerName.isNotBlank()) {
+                        Text(
+                            group.ownerName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                if (video.ownerName.isNotBlank()) {
-                    Text(
-                        video.ownerName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (group.isMultiPart) {
+                    val toggleLabel = if (expanded) {
+                        stringResource(R.string.library_collapse_parts)
+                    } else {
+                        stringResource(R.string.library_expand_parts, group.partCount)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                onClickLabel = toggleLabel,
+                                role = Role.Button,
+                                onClick = onToggleExpand,
+                            )
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.library_part_count, group.partCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                        )
+                    }
                 }
             }
         }
@@ -440,7 +531,74 @@ private fun VideoRow(item: VideoListItem, onClick: () -> Unit) {
 }
 
 @Composable
-private fun VideoCover(coverUri: Uri?, durationText: String?) {
+private fun VideoPartRow(
+    part: VideoItem,
+    resumePositionMs: Long?,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f)),
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 28.dp, end = 16.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    onClickLabel = stringResource(R.string.library_play_video),
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .heightIn(min = 52.dp)
+                .padding(start = 28.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "P${part.pageIndex}",
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    part.partTitle.trim().ifEmpty {
+                        stringResource(R.string.library_part_fallback_title, part.pageIndex)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (resumePositionMs != null) {
+                    Text(
+                        stringResource(R.string.library_part_resume, formatTimestamp(resumePositionMs)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (part.durationMs > 0L) {
+                Text(
+                    formatDuration(part.durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoCover(coverUri: Uri?, durationText: String?, partCount: Int = 1) {
     Box(
         modifier = Modifier
             .width(136.dp)
@@ -456,6 +614,19 @@ private fun VideoCover(coverUri: Uri?, durationText: String?) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
         )
+        if (partCount > 1) {
+            Text(
+                stringResource(R.string.library_part_count, partCount),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .background(Color(0xD9000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
         if (durationText != null) {
             Text(
                 durationText,

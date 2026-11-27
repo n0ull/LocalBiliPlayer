@@ -120,8 +120,48 @@ fun PlayerScreen(
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
+    parts: List<VideoItem> = listOf(video),
+    onSelectPart: (VideoItem) -> Unit = {},
     onBack: () -> Unit,
-) = key(video) {
+) {
+    // 窗口方向与系统栏状态挂在 aid 级，避免多 P 切换时销毁重建触发竖屏闪屏。
+    var windowOrientation by remember(video.aid) {
+        mutableStateOf(if (video.isPortrait) settings.portraitDefault else settings.landscapeDefault)
+    }
+    var windowShowSystemBars by remember(video.aid) { mutableStateOf(true) }
+    PlaybackWindow(windowOrientation, windowShowSystemBars)
+
+    key(video) {
+        PlayerScreenBody(
+            video = video,
+            parts = parts,
+            repository = repository,
+            settings = settings,
+            progressStore = progressStore,
+            subtitleStyleStore = subtitleStyleStore,
+            onWindowStateChanged = { orientation, showBars ->
+                windowOrientation = orientation
+                windowShowSystemBars = showBars
+            },
+            onSelectPart = onSelectPart,
+            onBack = onBack,
+        )
+    }
+}
+
+@UnstableApi
+@Composable
+private fun PlayerScreenBody(
+    video: VideoItem,
+    parts: List<VideoItem>,
+    repository: CacheRepository,
+    settings: PlayerSettings,
+    progressStore: PlaybackProgressStore,
+    subtitleStyleStore: SubtitleStyleStore,
+    onWindowStateChanged: (ScreenOrientation, Boolean) -> Unit,
+    onSelectPart: (VideoItem) -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val saveProgress: (PlaybackPosition?) -> Unit = remember(video, settings, progressStore) {
@@ -142,6 +182,8 @@ fun PlayerScreen(
     val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val orderedParts = remember(parts, video) { parts.ifEmpty { listOf(video) } }
+    val hasMultipleParts = orderedParts.size > 1
 
     val state = remember(video, settings) {
         PlayerState(
@@ -153,6 +195,9 @@ fun PlayerScreen(
     }
     var activeSubtitleLines by remember(video) { mutableStateOf<List<String>>(emptyList()) }
 
+    LaunchedEffect(state.orientation, state.showSystemBars) {
+        onWindowStateChanged(state.orientation, state.showSystemBars)
+    }
     LaunchedEffect(isLandscapeConfig) {
         state.onConfigurationChanged(isLandscapeConfig)
     }
@@ -222,9 +267,13 @@ fun PlayerScreen(
         state.onPlayerErrorChanged(hasPlayerError)
     }
 
-    PlaybackWindow(state.orientation, state.showSystemBars)
+    val exitPlayer: () -> Unit = {
+        saveProgress(controller.currentPosition())
+        onBack()
+    }
+
     BackHandler {
-        if (!state.handleBack()) onBack()
+        if (!state.handleBack()) exitPlayer()
     }
 
     val controlsInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
@@ -333,11 +382,15 @@ fun PlayerScreen(
         }
 
         if (state.showTopBar) {
+            val topBarPartLabel = if (hasMultipleParts || video.pageIndex > 1) video.partDisplayLabel else null
             TopBar(
                 title = video.title,
+                partLabel = topBarPartLabel,
+                hasMultipleParts = hasMultipleParts,
                 insets = controlsInsets,
                 isLandscape = state.isLandscape,
-                onBack = onBack,
+                onOpenParts = { state.openPanel(PlaybackPanel.Parts) },
+                onBack = exitPlayer,
                 onMenu = { state.openPanel(PlaybackPanel.More) },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
@@ -378,6 +431,9 @@ fun PlayerScreen(
                     PlaybackPanelContent(
                         panel = activePanel,
                         state = state,
+                        video = video,
+                        orderedParts = orderedParts,
+                        hasMultipleParts = hasMultipleParts,
                         controller = controller,
                         settings = settings,
                         subtitleStyleState = subtitleStyleState,
@@ -386,6 +442,7 @@ fun PlayerScreen(
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
                         context = context,
+                        onSelectPart = onSelectPart,
                     )
                 }
             }
@@ -404,6 +461,9 @@ fun PlayerScreen(
 private fun ColumnScope.PlaybackPanelContent(
     panel: PlaybackPanel,
     state: PlayerState,
+    video: VideoItem,
+    orderedParts: List<VideoItem>,
+    hasMultipleParts: Boolean,
     controller: PlayerController,
     settings: PlayerSettings,
     subtitleStyleState: SubtitleStyleState,
@@ -412,9 +472,15 @@ private fun ColumnScope.PlaybackPanelContent(
     playbackSpeed: Float,
     repeatOne: Boolean,
     context: Context,
+    onSelectPart: (VideoItem) -> Unit,
 ) {
     when (panel) {
         PlaybackPanel.More -> {
+            if (hasMultipleParts) {
+                MenuRow("选集", trailing = "P${video.pageIndex}") {
+                    state.openPanel(PlaybackPanel.Parts)
+                }
+            }
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
             MenuRow(
                 text = "单集循环",
@@ -475,6 +541,15 @@ private fun ColumnScope.PlaybackPanelContent(
                 subtitleStyleStore.selectProfile(profile.id)
             }
         }
+        PlaybackPanel.Parts -> orderedParts.forEach { part ->
+            val selected = part.aid == video.aid && part.cid == video.cid
+            MenuPartRow(part = part, selected = selected) {
+                state.dismissPanel()
+                if (!selected) {
+                    onSelectPart(part)
+                }
+            }
+        }
         PlaybackPanel.Speed -> PLAYBACK_SPEEDS.forEach { speed ->
             MenuRadioRow(formatSpeed(speed), selected = speed == playbackSpeed) {
                 controller.setPlaybackSpeed(speed)
@@ -487,8 +562,11 @@ private fun ColumnScope.PlaybackPanelContent(
 @Composable
 private fun TopBar(
     title: String,
+    partLabel: String?,
+    hasMultipleParts: Boolean,
     insets: WindowInsets,
     isLandscape: Boolean,
+    onOpenParts: () -> Unit,
     onBack: () -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
@@ -504,14 +582,33 @@ private fun TopBar(
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回列表", tint = Color.White)
         }
-        Text(
-            title,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (partLabel != null) {
+                Text(
+                    partLabel,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (hasMultipleParts) {
+            TextButton(
+                onClick = onOpenParts,
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("选集", style = MaterialTheme.typography.labelLarge)
+            }
+        }
         IconButton(onClick = onMenu) {
             Icon(Icons.Default.MoreVert, contentDescription = "更多选项", tint = Color.White)
         }
@@ -727,6 +824,45 @@ private fun MenuRadioRow(label: String, selected: Boolean, onClick: () -> Unit) 
             ),
         )
         Text(label, color = if (selected) PLAYER_ACCENT else Color.White)
+    }
+}
+
+@Composable
+private fun MenuPartRow(part: VideoItem, selected: Boolean, onClick: () -> Unit) {
+    val cleanPart = part.partTitle.trim()
+    val label = if (cleanPart.isNotEmpty()) "P${part.pageIndex} · $cleanPart" else "P${part.pageIndex}"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = PLAYER_ACCENT,
+                unselectedColor = Color.White.copy(alpha = 0.65f),
+            ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = if (selected) PLAYER_ACCENT else Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (part.durationMs > 0L) {
+                Text(
+                    text = formatDuration(part.durationMs),
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
 }
 

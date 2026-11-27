@@ -32,8 +32,14 @@ class PlaybackProgressStore internal constructor(
     private val writeRaw: (String, Long?) -> Unit,
     private val clearRaw: () -> Unit,
     private val countRaw: () -> Int,
+    private val readLastCid: (String) -> String? = { null },
+    private val writeLastCid: (String, String?) -> Unit = { _, _ -> },
+    private val clearLastCids: () -> Unit = {},
 ) {
-    private constructor(prefs: SharedPreferences) : this(
+    private constructor(
+        prefs: SharedPreferences,
+        lastPartPrefs: SharedPreferences,
+    ) : this(
         readRaw = { key -> if (prefs.contains(key)) prefs.getLong(key, 0L) else null },
         writeRaw = { key, value ->
             prefs.edit {
@@ -42,15 +48,28 @@ class PlaybackProgressStore internal constructor(
         },
         clearRaw = { prefs.edit { clear() } },
         countRaw = { prefs.all.size },
+        readLastCid = { aid -> lastPartPrefs.getString(aid, null) },
+        writeLastCid = { aid, cid ->
+            lastPartPrefs.edit {
+                if (cid == null) remove(aid) else putString(aid, cid)
+            }
+        },
+        clearLastCids = { lastPartPrefs.edit { clear() } },
     )
 
-    constructor(context: Context) : this(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+    constructor(context: Context) : this(
+        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        lastPartPrefs = context.getSharedPreferences(LAST_PART_PREFS_NAME, Context.MODE_PRIVATE),
+    )
 
     fun load(video: VideoItem): Long? = loadByKey(progressKey(video.aid, video.cid), video.durationMs)
 
+    fun lastPlayedCid(aid: String): String? = readLastCid(aid)
+
     fun save(video: VideoItem, positionMs: Long, durationMs: Long, ended: Boolean = false) {
-        saveByKey(
-            key = progressKey(video.aid, video.cid),
+        saveForPart(
+            aid = video.aid,
+            cid = video.cid,
             positionMs = positionMs,
             durationMs = effectiveDurationMs(durationMs, video.durationMs),
             ended = ended,
@@ -58,11 +77,12 @@ class PlaybackProgressStore internal constructor(
     }
 
     fun clear(video: VideoItem) {
-        writeRaw(progressKey(video.aid, video.cid), null)
+        clearPart(video.aid, video.cid)
     }
 
     fun clearAll() {
         clearRaw()
+        clearLastCids()
     }
 
     fun count(): Int = countRaw()
@@ -76,7 +96,31 @@ class PlaybackProgressStore internal constructor(
         writeRaw(key, resolveSavedPositionMs(positionMs, durationMs, ended))
     }
 
+    internal fun saveForPart(
+        aid: String,
+        cid: String,
+        positionMs: Long,
+        durationMs: Long,
+        ended: Boolean = false,
+    ) {
+        val resolved = resolveSavedPositionMs(positionMs, durationMs, ended)
+        writeRaw(progressKey(aid, cid), resolved)
+        if (resolved != null) {
+            writeLastCid(aid, cid)
+        } else if (readLastCid(aid) == cid) {
+            writeLastCid(aid, null)
+        }
+    }
+
+    internal fun clearPart(aid: String, cid: String) {
+        writeRaw(progressKey(aid, cid), null)
+        if (readLastCid(aid) == cid) {
+            writeLastCid(aid, null)
+        }
+    }
+
     private companion object {
         const val PREFS_NAME = "playback_progress"
+        const val LAST_PART_PREFS_NAME = "playback_last_part"
     }
 }

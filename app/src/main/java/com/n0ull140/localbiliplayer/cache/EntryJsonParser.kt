@@ -13,6 +13,7 @@ object EntryJsonParser {
         val height: Int,
         val pageIndex: Int,
         val timeCreateStamp: Long,
+        val partTitle: String = "",
     )
 
     /** 解析 entry.json；失败返回 null（该条目跳过）。 */
@@ -29,10 +30,14 @@ object EntryJsonParser {
                 height = page?.optInt("height", 0) ?: 0,
                 pageIndex = page?.optInt("page", 1) ?: 1,
                 timeCreateStamp = root.optLong("time_create_stamp", 0L),
+                partTitle = page?.optNonNullString("part")?.trim().orEmpty(),
             )
         } catch (e: Exception) {
             null
         }
+
+    private fun JSONObject.optNonNullString(name: String): String =
+        if (isNull(name)) "" else optString(name, "")
 
     /**
      * 从 index.json 判断是否带 DRM（true = 不可播）。
