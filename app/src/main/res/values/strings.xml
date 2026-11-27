@@ -60,4 +60,5 @@
     <string name="player_play_description">播放</string>
     <string name="player_media_settings_description">媒体设置</string>
     <string name="player_speed">倍速 %1$s</string>
+    <string name="player_seek_time">跳转时间</string>
 </resources>

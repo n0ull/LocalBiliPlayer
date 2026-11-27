@@ -18,6 +18,7 @@ internal enum class PlaybackPanel(val title: String) {
     SubtitleStyle("字幕样式"),
     Parts("选集"),
     Speed("倍速"),
+    Seek("跳转时间"),
 }
 
 internal class PlayerState(
@@ -75,6 +76,7 @@ internal class PlayerState(
         get() = selectedSubtitleId?.let { id -> subtitles.firstOrNull { it.id == id } }
     val subtitleSummary: String get() = activeSubtitleTrack?.label ?: "关闭"
     val showSubtitles: Boolean get() = activeSubtitleTrack != null && !hasPlaybackError
+    val canSeek: Boolean get() = isPlayerReady && !hasPlaybackError && !locked
 
     fun onConfigurationChanged(landscape: Boolean) {
         isLandscape = landscape
@@ -143,6 +145,7 @@ internal class PlayerState(
 
     fun openPanel(target: PlaybackPanel) {
         if (locked) return
+        if (target == PlaybackPanel.Seek && !canSeek) return
         panel = target
         controlsVisible = false
     }
@@ -232,3 +235,55 @@ internal const val CONTROLS_TIMEOUT_MS = 3500
 internal const val RESUME_HINT_DURATION_MS = 4_500L
 internal const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
 internal const val SUBTITLE_POLL_INTERVAL_MS = 100L
+internal const val ONE_HOUR_MS = 3_600_000L
+
+internal sealed interface SeekTimeResult {
+    data class Valid(val positionMs: Long) : SeekTimeResult
+
+    data object Empty : SeekTimeResult
+
+    data class Invalid(val message: String) : SeekTimeResult
+}
+
+internal fun shouldShowHourField(durationMs: Long): Boolean =
+    durationMs <= 0L || durationMs >= ONE_HOUR_MS
+
+internal fun sanitizeTimeDigits(input: String, maxDigits: Int): String =
+    input.filter(Char::isDigit).take(maxDigits)
+
+internal fun resolveSeekTarget(
+    hoursText: String,
+    minutesText: String,
+    secondsText: String,
+    showHours: Boolean,
+    durationMs: Long,
+): SeekTimeResult {
+    val rawHours = if (showHours) hoursText.trim() else ""
+    val rawMinutes = minutesText.trim()
+    val rawSeconds = secondsText.trim()
+    if (rawHours.isEmpty() && rawMinutes.isEmpty() && rawSeconds.isEmpty()) {
+        return SeekTimeResult.Empty
+    }
+
+    val hours = parseNonNegativePart(rawHours) ?: return SeekTimeResult.Invalid("请输入有效数字")
+    val minutes = parseNonNegativePart(rawMinutes) ?: return SeekTimeResult.Invalid("请输入有效数字")
+    val seconds = parseNonNegativePart(rawSeconds) ?: return SeekTimeResult.Invalid("请输入有效数字")
+
+    if (minutes >= 60L) return SeekTimeResult.Invalid("分钟需在 0–59 之间")
+    if (seconds >= 60L) return SeekTimeResult.Invalid("秒数需在 0–59 之间")
+
+    val maxHours = (Long.MAX_VALUE - 3_599_000L) / ONE_HOUR_MS
+    if (hours > maxHours) return SeekTimeResult.Invalid("时间超出范围")
+
+    val targetMs = (hours * 3_600L + minutes * 60L + seconds) * 1_000L
+    if (durationMs > 0L && targetMs > durationMs) {
+        return SeekTimeResult.Invalid("不能超过总时长 ${formatTimestamp(durationMs)}")
+    }
+    return SeekTimeResult.Valid(targetMs)
+}
+
+private fun parseNonNegativePart(text: String): Long? {
+    if (text.isEmpty()) return 0L
+    val value = text.toLongOrNull() ?: return null
+    return value.takeIf { it >= 0L }
+}

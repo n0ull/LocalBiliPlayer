@@ -1,6 +1,7 @@
 package com.n0ull140.localbiliplayer.player
 
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -192,6 +193,93 @@ class PlayerControllerTest {
 
         controller.release()
         assertFalse(controller.hasPlayerError.value)
+    }
+
+    @Test
+    fun durationMsPrefersValidPlayerDurationAndFallsBackOtherwise() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        assertEquals(0L, controller.durationMs())
+        assertEquals(90_000L, controller.durationMs(90_000L))
+
+        val unsetDurationPlayer = FakePlayer(duration = C.TIME_UNSET)
+        controller.attachPlayer(unsetDurationPlayer.proxy)
+        assertEquals(90_000L, controller.durationMs(90_000L))
+
+        val readyPlayer = FakePlayer(duration = 240_000L)
+        controller.attachPlayer(readyPlayer.proxy)
+        assertEquals(240_000L, controller.durationMs(90_000L))
+    }
+
+    @Test
+    fun seekToPreservesPlayWhenReadyClampsBoundsAndEmitsCheckpoints() {
+        val checkpoints = mutableListOf<PlaybackPosition>()
+        val controller = PlayerController(
+            createPlayer = { _, _ -> error("unused") },
+            onProgressCheckpoint = { checkpoints += it },
+        )
+        assertFalse(controller.seekTo(10_000L))
+
+        val idlePlayer = FakePlayer(playbackState = Player.STATE_IDLE, currentPosition = 5_000L)
+        controller.attachPlayer(idlePlayer.proxy)
+        val idleTick = controller.positionDiscontinuityTick.value
+        assertFalse(controller.seekTo(10_000L))
+        assertEquals(5_000L, idlePlayer.currentPosition)
+        assertEquals(idleTick, controller.positionDiscontinuityTick.value)
+
+        val playingPlayer = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 10_000L,
+            duration = 120_000L,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(playingPlayer.proxy)
+        val playingTick = controller.positionDiscontinuityTick.value
+        assertTrue(controller.seekTo(42_500L))
+        assertEquals(42_500L, playingPlayer.currentPosition)
+        assertTrue(playingPlayer.playWhenReady)
+        assertEquals(playingTick + 1, controller.positionDiscontinuityTick.value)
+        assertEquals(PlaybackPosition(42_500L, 120_000L, ended = false), checkpoints.last())
+
+        val pausedPlayer = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 30_000L,
+            duration = 120_000L,
+            playWhenReady = false,
+        )
+        controller.attachPlayer(pausedPlayer.proxy)
+        assertTrue(controller.seekTo(-500L))
+        assertEquals(0L, pausedPlayer.currentPosition)
+        assertFalse(pausedPlayer.playWhenReady)
+        assertEquals(PlaybackPosition(0L, 120_000L, ended = false), checkpoints.last())
+
+        assertTrue(controller.seekTo(200_000L))
+        assertEquals(120_000L, pausedPlayer.currentPosition)
+        assertFalse(pausedPlayer.playWhenReady)
+        assertEquals(PlaybackPosition(120_000L, 120_000L, ended = true), checkpoints.last())
+
+        val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        pausedPlayer.dispatchPlayerError(error)
+        assertFalse(controller.seekTo(15_000L))
+        assertEquals(120_000L, pausedPlayer.currentPosition)
+    }
+
+    @Test
+    fun seekToWithUnknownDurationAllowsPositiveTargetsWithoutMarkingEnded() {
+        val checkpoints = mutableListOf<PlaybackPosition>()
+        val controller = PlayerController(
+            createPlayer = { _, _ -> error("unused") },
+            onProgressCheckpoint = { checkpoints += it },
+        )
+        val player = FakePlayer(
+            playbackState = Player.STATE_READY,
+            duration = C.TIME_UNSET,
+            playWhenReady = false,
+        )
+        controller.attachPlayer(player.proxy)
+
+        assertTrue(controller.seekTo(95_000L))
+        assertEquals(95_000L, player.currentPosition)
+        assertEquals(PlaybackPosition(95_000L, 0L, ended = false), checkpoints.last())
     }
 
     private class FakePlayer(

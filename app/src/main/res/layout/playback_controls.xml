@@ -25,7 +25,13 @@
 
             <TextView
                 android:id="@id/exo_position"
-                style="@style/ExoStyledControls.TimeText.Position" />
+                style="@style/ExoStyledControls.TimeText.Position"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:minHeight="48dp" />
 
             <androidx.media3.ui.DefaultTimeBar
                 android:id="@id/exo_progress"

@@ -16,11 +16,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,18 +42,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -61,9 +69,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,17 +85,24 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -293,6 +310,16 @@ private fun PlayerScreenBody(
                     requireViewById<View>(R.id.player_media_settings).setOnClickListener {
                         state.openPanel(PlaybackPanel.Media)
                     }
+                    val positionView = requireViewById<View>(Media3UiR.id.exo_position)
+                    positionView.setOnClickListener {
+                        state.openPanel(PlaybackPanel.Seek)
+                    }
+                    ViewCompat.replaceAccessibilityAction(
+                        positionView,
+                        AccessibilityActionCompat.ACTION_CLICK,
+                        ctx.getString(R.string.player_seek_time),
+                        null,
+                    )
                     setControllerShowTimeoutMs(CONTROLS_TIMEOUT_MS)
                     // 顶栏与 Media3 控制栏保持同步显隐。
                     setControllerAnimationEnabled(false)
@@ -422,10 +449,13 @@ private fun PlayerScreenBody(
         val activePanel = state.panel
         if (activePanel != null) {
             key(activePanel) {
+                val isSeekPanel = activePanel == PlaybackPanel.Seek
                 PlaybackPanelSheet(
                     title = activePanel.title,
                     isLandscape = state.isLandscape,
                     insets = controlsInsets,
+                    autoFocusClose = !isSeekPanel,
+                    avoidIme = isSeekPanel,
                     onDismiss = state::dismissPanel,
                 ) {
                     PlaybackPanelContent(
@@ -441,6 +471,8 @@ private fun PlayerScreenBody(
                         player = player,
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
+                        isPlaying = isPlaying,
+                        positionDiscontinuityTick = positionDiscontinuityTick,
                         context = context,
                         onSelectPart = onSelectPart,
                     )
@@ -471,11 +503,18 @@ private fun ColumnScope.PlaybackPanelContent(
     player: Player?,
     playbackSpeed: Float,
     repeatOne: Boolean,
+    isPlaying: Boolean,
+    positionDiscontinuityTick: Int,
     context: Context,
     onSelectPart: (VideoItem) -> Unit,
 ) {
     when (panel) {
         PlaybackPanel.More -> {
+            if (state.canSeek) {
+                MenuRow("跳转时间") {
+                    state.openPanel(PlaybackPanel.Seek)
+                }
+            }
             if (hasMultipleParts) {
                 MenuRow("选集", trailing = "P${video.pageIndex}") {
                     state.openPanel(PlaybackPanel.Parts)
@@ -556,7 +595,225 @@ private fun ColumnScope.PlaybackPanelContent(
                 state.dismissPanel()
             }
         }
+        PlaybackPanel.Seek -> SeekTimePanelContent(
+            state = state,
+            video = video,
+            controller = controller,
+            isPlaying = isPlaying,
+            positionDiscontinuityTick = positionDiscontinuityTick,
+        )
     }
+}
+
+@Composable
+private fun SeekTimePanelContent(
+    state: PlayerState,
+    video: VideoItem,
+    controller: PlayerController,
+    isPlaying: Boolean,
+    positionDiscontinuityTick: Int,
+) {
+    var currentPosMs by remember(controller) { mutableLongStateOf(controller.currentPositionMs()) }
+    LaunchedEffect(controller, isPlaying, positionDiscontinuityTick) {
+        currentPosMs = controller.currentPositionMs()
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(1_000L.milliseconds)
+            currentPosMs = controller.currentPositionMs()
+        }
+    }
+
+    val totalDurationMs = controller.durationMs(video.durationMs)
+    val showHours = shouldShowHourField(totalDurationMs)
+    var hoursText by remember { mutableStateOf("") }
+    var minutesText by remember { mutableStateOf("") }
+    var secondsText by remember { mutableStateOf("") }
+
+    val hoursFocus = remember { FocusRequester() }
+    val minutesFocus = remember { FocusRequester() }
+    val secondsFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { dismissKeyboard() }
+    }
+
+    LaunchedEffect(showHours) {
+        withFrameNanos { }
+        val firstField = if (showHours) hoursFocus else minutesFocus
+        firstField.requestFocus()
+    }
+
+    val result = resolveSeekTarget(hoursText, minutesText, secondsText, showHours, totalDurationMs)
+    val isInvalid = result is SeekTimeResult.Invalid
+    val submitSeek = {
+        if (result is SeekTimeResult.Valid) {
+            dismissKeyboard()
+            if (controller.seekTo(result.positionMs)) {
+                state.dismissResumeHint()
+                state.dismissPanel()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val timeInfo = if (totalDurationMs > 0L) {
+            "当前 ${formatTimestamp(currentPosMs)} / 总时长 ${formatTimestamp(totalDurationMs)}"
+        } else {
+            "当前 ${formatTimestamp(currentPosMs)}"
+        }
+        Text(
+            text = timeInfo,
+            color = Color.White.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showHours) {
+                TimeSegmentField(
+                    value = hoursText,
+                    label = "时",
+                    maxDigits = 3,
+                    imeAction = ImeAction.Next,
+                    focusRequester = hoursFocus,
+                    isError = isInvalid,
+                    onValueChange = { hoursText = it },
+                    onImeAction = { minutesFocus.requestFocus() },
+                    modifier = Modifier.weight(1f),
+                )
+                TimeColonSeparator()
+            }
+            TimeSegmentField(
+                value = minutesText,
+                label = "分",
+                maxDigits = 2,
+                imeAction = ImeAction.Next,
+                focusRequester = minutesFocus,
+                isError = isInvalid,
+                onValueChange = { minutesText = it },
+                onImeAction = { secondsFocus.requestFocus() },
+                modifier = Modifier.weight(1f),
+            )
+            TimeColonSeparator()
+            TimeSegmentField(
+                value = secondsText,
+                label = "秒",
+                maxDigits = 2,
+                imeAction = ImeAction.Done,
+                focusRequester = secondsFocus,
+                isError = isInvalid,
+                onValueChange = { secondsText = it },
+                onImeAction = submitSeek,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        val (statusText, statusColor) = when (result) {
+            is SeekTimeResult.Invalid -> result.message to PLAYER_ERROR_COLOR
+            is SeekTimeResult.Valid -> "将跳转到 ${formatTimestamp(result.positionMs)}" to PLAYER_ACCENT
+            SeekTimeResult.Empty -> "留空的栏位按 0 计算" to Color.White.copy(alpha = 0.6f)
+        }
+        Text(
+            text = statusText,
+            color = statusColor,
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = {
+                    dismissKeyboard()
+                    state.dismissPanel()
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
+            ) {
+                Text("取消")
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = submitSeek,
+                enabled = result is SeekTimeResult.Valid,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PLAYER_ACCENT,
+                    contentColor = Color.White,
+                    disabledContainerColor = Color.White.copy(alpha = 0.16f),
+                    disabledContentColor = Color.White.copy(alpha = 0.45f),
+                ),
+            ) {
+                Text("跳转")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeColonSeparator() {
+    Text(
+        text = ":",
+        color = Color.White.copy(alpha = 0.75f),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun TimeSegmentField(
+    value: String,
+    label: String,
+    maxDigits: Int,
+    imeAction: ImeAction,
+    focusRequester: FocusRequester,
+    isError: Boolean,
+    onValueChange: (String) -> Unit,
+    onImeAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedBorderColor = PLAYER_ACCENT,
+        unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+        errorBorderColor = PLAYER_ERROR_COLOR,
+        errorTextColor = Color.White,
+        errorLabelColor = PLAYER_ERROR_COLOR,
+        focusedLabelColor = PLAYER_ACCENT,
+        unfocusedLabelColor = Color.White.copy(alpha = 0.7f),
+        cursorColor = PLAYER_ACCENT,
+        errorCursorColor = PLAYER_ERROR_COLOR,
+    )
+    OutlinedTextField(
+        value = value,
+        onValueChange = { raw -> onValueChange(sanitizeTimeDigits(raw, maxDigits)) },
+        label = { Text(label, maxLines = 1) },
+        placeholder = { Text("00", color = Color.White.copy(alpha = 0.35f)) },
+        singleLine = true,
+        isError = isError,
+        colors = colors,
+        textStyle = MaterialTheme.typography.titleMedium.copy(textAlign = TextAlign.Center),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onNext = { onImeAction() },
+            onDone = { onImeAction() },
+        ),
+        modifier = modifier.focusRequester(focusRequester),
+    )
 }
 
 @Composable
@@ -710,11 +967,15 @@ private fun PlaybackPanelSheet(
     title: String,
     isLandscape: Boolean,
     insets: WindowInsets,
+    autoFocusClose: Boolean = true,
+    avoidIme: Boolean = false,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val closeButtonFocus = remember { FocusRequester() }
-    LaunchedEffect(closeButtonFocus) { closeButtonFocus.requestFocus() }
+    LaunchedEffect(closeButtonFocus, autoFocusClose) {
+        if (autoFocusClose) closeButtonFocus.requestFocus()
+    }
 
     Box(
         Modifier
@@ -728,15 +989,16 @@ private fun PlaybackPanelSheet(
             ),
     )
 
+    val panelInsets = if (avoidIme) insets.union(WindowInsets.ime) else insets
     val containerModifier = if (isLandscape) {
         Modifier
-            .windowInsetsPadding(insets)
+            .windowInsetsPadding(panelInsets)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .width(320.dp)
             .fillMaxHeight()
     } else {
         Modifier
-            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(panelInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .fillMaxWidth()
             .heightIn(max = 360.dp)
@@ -916,3 +1178,4 @@ internal fun CachePlayability.toBlockReason(): String? = when (this) {
 }
 
 private val PLAYER_ACCENT = Color(0xFFFB7299)
+private val PLAYER_ERROR_COLOR = Color(0xFFFF8A80)

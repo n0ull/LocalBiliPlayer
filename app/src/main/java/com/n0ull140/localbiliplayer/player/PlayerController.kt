@@ -120,6 +120,9 @@ class PlayerController internal constructor(
 
     fun currentPositionMs(): Long = _player.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
+    fun durationMs(fallbackDurationMs: Long = 0L): Long =
+        effectiveDurationMs(_player.value?.duration ?: 0L, fallbackDurationMs)
+
     fun currentPosition(): PlaybackPosition? {
         val current = _player.value ?: return null
         if (current.playbackState == Player.STATE_IDLE || current.playerError != null) {
@@ -130,6 +133,25 @@ class PlayerController internal constructor(
             durationMs = current.duration,
             ended = current.playbackState == Player.STATE_ENDED,
         )
+    }
+
+    fun seekTo(positionMs: Long): Boolean {
+        val current = _player.value ?: return false
+        if (current.playbackState == Player.STATE_IDLE || current.playerError != null) {
+            return false
+        }
+        val rawDuration = effectiveDurationMs(current.duration, 0L)
+        val clamped = if (rawDuration > 0L) positionMs.coerceIn(0L, rawDuration) else positionMs.coerceAtLeast(0L)
+        current.seekTo(clamped)
+        _positionDiscontinuityTick.value++
+        onProgressCheckpoint(
+            PlaybackPosition(
+                positionMs = clamped,
+                durationMs = rawDuration,
+                ended = rawDuration > 0L && clamped >= rawDuration,
+            ),
+        )
+        return true
     }
 
     fun setPlaybackSpeed(speed: Float) {

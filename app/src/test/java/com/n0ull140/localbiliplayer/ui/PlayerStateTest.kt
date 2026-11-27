@@ -439,4 +439,104 @@ class PlayerStateTest {
         assertTrue(state.useController)
         assertTrue(state.controlsVisible)
     }
+
+    @Test
+    fun seekPanelRequiresReadyUnlockedErrorFreeStateAndDismissesOnBackOrError() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+
+        assertFalse(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+
+        state.onPlayerReadyChanged(true)
+        assertTrue(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertEquals(PlaybackPanel.Seek, state.panel)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertTrue(state.showSystemBars)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+
+        state.lock()
+        assertFalse(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+
+        state.unlock()
+        state.openPanel(PlaybackPanel.Seek)
+        assertEquals(PlaybackPanel.Seek, state.panel)
+        state.onPlayerErrorChanged(true)
+        assertFalse(state.canSeek)
+        assertNull(state.panel)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun seekTimeHelpersSanitizeDigitsControlHourVisibilityAndValidateInputs() {
+        assertTrue(shouldShowHourField(0L))
+        assertTrue(shouldShowHourField(-1L))
+        assertFalse(shouldShowHourField(3_599_999L))
+        assertTrue(shouldShowHourField(3_600_000L))
+        assertTrue(shouldShowHourField(7_200_000L))
+
+        assertEquals("12", sanitizeTimeDigits("1a:2b3", 2))
+        assertEquals("123", sanitizeTimeDigits("1234", 3))
+
+        assertEquals(SeekTimeResult.Empty, resolveSeekTarget("", " ", "", showHours = true, durationMs = 0L))
+        assertEquals(SeekTimeResult.Empty, resolveSeekTarget("1", "", "", showHours = false, durationMs = 300_000L))
+
+        assertEquals(
+            SeekTimeResult.Valid(180_000L),
+            resolveSeekTarget("", "3", "", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(605_000L),
+            resolveSeekTarget("2", "10", "5", showHours = false, durationMs = 900_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(3_605_000L),
+            resolveSeekTarget("1", "", "5", showHours = true, durationMs = 7_200_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(300_000L),
+            resolveSeekTarget("", "5", "0", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(3_920_000L),
+            resolveSeekTarget("1", "5", "20", showHours = true, durationMs = 0L),
+        )
+
+        assertEquals(
+            SeekTimeResult.Invalid("请输入有效数字"),
+            resolveSeekTarget("", "1a", "", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("分钟需在 0–59 之间"),
+            resolveSeekTarget("", "60", "0", showHours = false, durationMs = 5_000_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("秒数需在 0–59 之间"),
+            resolveSeekTarget("", "1", "60", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("时间超出范围"),
+            resolveSeekTarget("9999999999999", "0", "0", showHours = true, durationMs = 0L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("不能超过总时长 05:00"),
+            resolveSeekTarget("", "5", "1", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("不能超过总时长 1:00:00"),
+            resolveSeekTarget("1", "0", "1", showHours = true, durationMs = 3_600_000L),
+        )
+    }
 }
