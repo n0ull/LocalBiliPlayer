@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 错层后页露出轮廓（开放圆角描边，与前页留出清晰间隙） -->
+    <path
+        android:pathData="M35.31,37.20 A2.32,2.32 0 0,1 37.63,34.88 L74.55,34.88 A3.02,3.02 0 0,1 77.57,37.90 L77.57,64.80 A3.02,3.02 0 0,1 74.55,67.82 L70.60,67.82"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.0" />
+
+    <!-- 前页文件夹（evenOdd 镂空播放三角形） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M29.44,43.20 A3.81,3.81 0 0,1 33.25,39.39 L41.77,39.39 C44.78,39.39 45.24,43.41 48.25,43.41 L64.38,43.41 A3.81,3.81 0 0,1 68.19,47.22 L68.19,70.52 A3.81,3.81 0 0,1 64.38,74.33 L33.25,74.33 A3.81,3.81 0 0,1 29.44,70.52 Z M42.56,51.67 Q42.56,49.34 44.55,50.55 L56.25,57.66 Q58.24,58.87 56.25,60.08 L44.55,67.19 Q42.56,68.40 42.56,66.07 Z" />
+
+    <!-- 右上角双竖点 i（在描边框内留出清晰间距） -->
+    <group
+        android:translateX="-0.45"
+        android:translateY="1.25">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M72.00,36.64 L72.68,36.64 A0.27,0.27 0 0,1 72.95,36.91 L72.95,39.44 A0.27,0.27 0 0,1 72.68,39.71 L72.00,39.71 A0.27,0.27 0 0,1 71.73,39.44 L71.73,36.91 A0.27,0.27 0 0,1 72.00,36.64 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M73.86,36.64 L74.54,36.64 A0.27,0.27 0 0,1 74.81,36.91 L74.81,39.44 A0.27,0.27 0 0,1 74.54,39.71 L73.86,39.71 A0.27,0.27 0 0,1 73.59,39.44 L73.59,36.91 A0.27,0.27 0 0,1 73.86,36.64 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M72.37,40.77 L74.17,40.77 A0.48,0.48 0 0,1 74.65,41.25 L74.65,48.13 A0.48,0.48 0 0,1 74.17,48.61 L72.37,48.61 A0.48,0.48 0 0,1 71.89,48.13 L71.89,41.25 A0.48,0.48 0 0,1 72.37,40.77 Z" />
+    </group>
+</vector>
