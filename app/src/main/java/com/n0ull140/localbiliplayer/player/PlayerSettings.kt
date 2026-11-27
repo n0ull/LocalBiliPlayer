@@ -49,10 +49,18 @@ class PlayerSettings(context: Context) {
             prefs.edit { putString(KEY_LANDSCAPE, value.name) }
         }
 
+    /** 打开视频时自动从上次播放位置续播。 */
+    var autoResume: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RESUME, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_AUTO_RESUME, value) }
+        }
+
     private companion object {
         const val PREFS_NAME = "player"
         const val KEY_RESIZE = "resizeMode"
         const val KEY_PORTRAIT = "portraitDefault"
         const val KEY_LANDSCAPE = "landscapeDefault"
+        const val KEY_AUTO_RESUME = "autoResume"
     }
 }

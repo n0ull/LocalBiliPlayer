@@ -38,6 +38,8 @@ internal class PlayerState(
         private set
     var controllerRevealTick by mutableIntStateOf(0)
         private set
+    var resumeHintPositionMs by mutableStateOf<Long?>(null)
+        private set
 
     val panelOpen: Boolean get() = panel != null
     val nextOrientation: ScreenOrientation
@@ -52,6 +54,7 @@ internal class PlayerState(
     val showLockButton: Boolean
         get() = isLandscape && !locked && !panelOpen && controlsVisible && isPlayerReady && blockReason == null
     val showLoading: Boolean get() = !isPlayerReady && blockReason == null
+    val showResumeHint: Boolean get() = !locked && !panelOpen && blockReason == null && resumeHintPositionMs != null
 
     fun onConfigurationChanged(landscape: Boolean) {
         isLandscape = landscape
@@ -66,6 +69,7 @@ internal class PlayerState(
             locked = false
             panel = null
             controlsVisible = false
+            resumeHintPositionMs = null
         }
     }
 
@@ -82,6 +86,14 @@ internal class PlayerState(
 
     fun onControlsVisibilityChanged(visible: Boolean) {
         controlsVisible = visible && useController
+    }
+
+    fun showResumeHint(positionMs: Long) {
+        resumeHintPositionMs = positionMs.takeIf { it > 0L }
+    }
+
+    fun dismissResumeHint() {
+        resumeHintPositionMs = null
     }
 
     fun openPanel(target: PlaybackPanel) {
@@ -119,6 +131,7 @@ internal class PlayerState(
         locked = true
         panel = null
         controlsVisible = false
+        resumeHintPositionMs = null
     }
 
     fun unlock() {
@@ -144,6 +157,20 @@ internal fun formatSpeed(speed: Float): String {
     return "${value}x"
 }
 
+internal fun formatTimestamp(ms: Long): String {
+    val totalSeconds = ms.coerceAtLeast(0L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
 internal val PLAYBACK_SPEEDS = listOf(2f, 1.5f, 1.25f, 1f, 0.75f, 0.5f, 0.25f)
 
 internal const val CONTROLS_TIMEOUT_MS = 3500
+internal const val RESUME_HINT_DURATION_MS = 4_500L
+internal const val PROGRESS_SAVE_INTERVAL_MS = 5_000L

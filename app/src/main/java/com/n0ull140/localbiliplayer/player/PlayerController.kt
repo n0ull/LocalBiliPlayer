@@ -14,15 +14,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** 播放进度快照（用于续播落盘）。 */
+data class PlaybackPosition(
+    val positionMs: Long,
+    val durationMs: Long,
+    val ended: Boolean,
+)
+
 /**
  * 封装 Media3：把分离的 video.m4s + audio.m4s 合并为一个时间线播放，
- * 并统一维护播放器实例与倍速、单集循环等播放参数。
+ * 并统一维护播放器实例与倍速、单集循环、续播起播及进度快照读取。
  */
 @UnstableApi
 class PlayerController internal constructor(
-    private val createPlayer: (VideoItem) -> Player,
+    private val createPlayer: (VideoItem, Long) -> Player,
+    private val onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
 ) {
-    constructor(context: Context) : this({ video -> createExoPlayer(context, video) })
+    constructor(
+        context: Context,
+        onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
+    ) : this(
+        createPlayer = { video, startPositionMs -> createExoPlayer(context, video, startPositionMs) },
+        onProgressCheckpoint = onProgressCheckpoint,
+    )
 
     private val _player = MutableStateFlow<Player?>(null)
     val player: StateFlow<Player?> = _player.asStateFlow()
@@ -33,6 +47,9 @@ class PlayerController internal constructor(
     private val _repeatOne = MutableStateFlow(false)
     val repeatOne: StateFlow<Boolean> = _repeatOne.asStateFlow()
 
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
     private val playerListener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             _playbackSpeed.value = playbackParameters.speed
@@ -41,21 +58,54 @@ class PlayerController internal constructor(
         override fun onRepeatModeChanged(repeatMode: Int) {
             _repeatOne.value = repeatMode == Player.REPEAT_MODE_ONE
         }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _isPlaying.value = isPlaying
+            if (!isPlaying) {
+                currentPosition()?.let(onProgressCheckpoint)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                currentPosition()?.let(onProgressCheckpoint)
+            }
+        }
     }
 
-    fun play(video: VideoItem) {
-        attachPlayer(createPlayer(video))
+    fun play(video: VideoItem, startPositionMs: Long = 0L) {
+        release()
+        attachPlayer(createPlayer(video, startPositionMs.coerceAtLeast(0L)))
     }
 
     internal fun attachPlayer(nextPlayer: Player) {
         release()
         applyParameters(nextPlayer)
         nextPlayer.addListener(playerListener)
+        _isPlaying.value = nextPlayer.isPlaying
         _player.value = nextPlayer
     }
 
+    fun restart() {
+        val current = _player.value ?: return
+        current.seekTo(0L)
+        current.playWhenReady = true
+    }
+
+    fun currentPosition(): PlaybackPosition? {
+        val current = _player.value ?: return null
+        if (current.playbackState == Player.STATE_IDLE || current.playerError != null) {
+            return null
+        }
+        return PlaybackPosition(
+            positionMs = current.currentPosition.coerceAtLeast(0L),
+            durationMs = current.duration,
+            ended = current.playbackState == Player.STATE_ENDED,
+        )
+    }
+
     fun setPlaybackSpeed(speed: Float) {
-        if (speed <= 0f) return
+        if (!speed.isFinite() || speed <= 0f) return
         _playbackSpeed.value = speed
         val current = _player.value ?: return
         if (current.playbackParameters.speed != speed) {
@@ -75,6 +125,7 @@ class PlayerController internal constructor(
     fun release() {
         val current = _player.value ?: return
         _player.value = null
+        _isPlaying.value = false
         current.removeListener(playerListener)
         current.release()
     }
@@ -95,7 +146,7 @@ class PlayerController internal constructor(
 }
 
 @UnstableApi
-private fun createExoPlayer(context: Context, video: VideoItem): ExoPlayer {
+private fun createExoPlayer(context: Context, video: VideoItem, startPositionMs: Long): ExoPlayer {
     val dataSourceFactory = DefaultDataSource.Factory(context)
     val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
         .createMediaSource(MediaItem.fromUri(video.videoUri))
@@ -104,7 +155,11 @@ private fun createExoPlayer(context: Context, video: VideoItem): ExoPlayer {
     val merged = MergingMediaSource(videoSource, audioSource)
 
     return ExoPlayer.Builder(context).build().apply {
-        setMediaSource(merged)
+        if (startPositionMs > 0L) {
+            setMediaSource(merged, startPositionMs)
+        } else {
+            setMediaSource(merged)
+        }
         prepare()
         playWhenReady = true
     }

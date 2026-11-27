@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -15,17 +18,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.n0ull140.localbiliplayer.cache.CacheRepository
+import com.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
@@ -44,10 +51,14 @@ private data class SettingItem(
 fun SettingsScreen(
     repository: CacheRepository,
     playerSettings: PlayerSettings,
+    progressStore: PlaybackProgressStore,
     onOpenVerify: () -> Unit,
     onBack: () -> Unit,
 ) {
     var dialogItem by remember { mutableStateOf<SettingItem?>(null) }
+    var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
+    var progressCount by remember { mutableIntStateOf(progressStore.count()) }
+    var showClearProgressDialog by remember { mutableStateOf(false) }
 
     val items = listOf(
         SettingItem(
@@ -84,7 +95,11 @@ fun SettingsScreen(
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
             ListItem(
                 headlineContent = { Text("验证 / 缓存扫描") },
                 supportingContent = { Text("授权与扫描诊断") },
@@ -94,10 +109,35 @@ fun SettingsScreen(
             items.forEach { item ->
                 ListItem(
                     headlineContent = { Text(item.title) },
-                    supportingContent = { Text(item.options.firstOrNull { it.value == item.selectedValue }?.label ?: "") },
+                    supportingContent = {
+                        Text(item.options.firstOrNull { it.value == item.selectedValue }?.label ?: "")
+                    },
                     modifier = Modifier.clickable { dialogItem = item },
                 )
             }
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text("自动续播") },
+                supportingContent = { Text("打开视频时从上次播放位置继续") },
+                trailingContent = { Switch(checked = autoResume, onCheckedChange = null) },
+                modifier = Modifier.toggleable(
+                    value = autoResume,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        autoResume = enabled
+                        playerSettings.autoResume = enabled
+                    },
+                ),
+            )
+            ListItem(
+                headlineContent = { Text("清除续播记录") },
+                supportingContent = {
+                    Text(if (progressCount > 0) "已记录 $progressCount 个视频的播放进度" else "暂无续播记录")
+                },
+                modifier = Modifier.clickable(enabled = progressCount > 0) {
+                    showClearProgressDialog = true
+                },
+            )
         }
     }
 
@@ -129,6 +169,28 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { dialogItem = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showClearProgressDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearProgressDialog = false },
+            title = { Text("清除续播记录") },
+            text = { Text("确定清除全部 $progressCount 个视频的播放进度吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        progressStore.clearAll()
+                        progressCount = 0
+                        showClearProgressDialog = false
+                    },
+                ) {
+                    Text("清除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearProgressDialog = false }) { Text("取消") }
             },
         )
     }

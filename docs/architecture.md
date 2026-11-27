@@ -48,7 +48,7 @@ ui (Compose)  ──►  player (Media3 封装)  ──►  model
 |---|---|---|
 | `model` | 纯数据：`VideoItem`、`StreamInfo` | 任何 IO、Android 依赖 |
 | `cache` | 遍历缓存目录、解析 `entry.json`/`index.json`、产出 `VideoItem` 与播放前 DRM/可读性预检；封装 SAF / Shizuku 两种访问 | 播放、UI |
-| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放、倍速与单集循环控制 | 扫描、UI |
+| `player` | 封装 ExoPlayer：把 `video.m4s` + `audio.m4s` 合并成一个源，暴露播放、倍速与单集循环控制，及本地续播进度存储 | 扫描、UI |
 | `ui` | Compose 列表页 + 播放页；通过 ViewModel 使用 cache / player | 直接碰文件系统 |
 
 > 说明：模块边界即包边界（`localbiliplayer.model` / `.cache` / `.player` / `.ui`）。别为 4 个模块建 4 个 Gradle module——一个 `:app` 就够。
@@ -93,6 +93,13 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 - **列表页**（固定竖屏）：默认按缓存下载时间倒序。条目 = 封面 + 标题 + UP + 时长 + 画质角标。
 - **播放页**：`PlayerView`（经 `AndroidView` 嵌入 Compose）+ 基础控制。
 - **横竖屏**：自动按视频方向（`entry.json` 的 `width/height`，播放时用实际尺寸兜底）；播放页提供旋转按钮循环「跟随 → 强制横 → 强制竖」，**不记忆**。
+
+### 播放续播
+
+- `PlaybackProgressStore` 按 `${aid}_${cid}` 将播放进度保存到 App 私有 `SharedPreferences`，不修改缓存目录。
+- 开头不足 5 秒不记录（若原有进度拖回开头则清除）；播完（`STATE_ENDED`）或距结尾不足 5 秒自动清零，下次从头播放。
+- 在暂停、播完、播放中定期、切到后台（`ON_STOP`，不暂停后台播放）和退出播放页时保存。
+- 开启「自动续播」（默认开启）时自动从历史位置起播，并在左下角短暂提示「已续播至 mm:ss · 从头播放」；可在设置页关闭「自动续播」或清除全部续播记录。
 
 ### 首页筛选（v2）
 

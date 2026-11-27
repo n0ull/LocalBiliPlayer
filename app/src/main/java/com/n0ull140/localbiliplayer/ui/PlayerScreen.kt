@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +84,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -92,10 +98,14 @@ import com.n0ull140.localbiliplayer.R
 import com.n0ull140.localbiliplayer.cache.CachePlayability
 import com.n0ull140.localbiliplayer.cache.CacheRepository
 import com.n0ull140.localbiliplayer.model.VideoItem
+import com.n0ull140.localbiliplayer.player.PlaybackPosition
+import com.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import com.n0ull140.localbiliplayer.player.PlayerController
 import com.n0ull140.localbiliplayer.player.PlayerSettings
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import androidx.media3.ui.R as Media3UiR
 
 @UnstableApi
@@ -104,13 +114,25 @@ fun PlayerScreen(
     video: VideoItem,
     repository: CacheRepository,
     settings: PlayerSettings,
+    progressStore: PlaybackProgressStore,
     onBack: () -> Unit,
 ) = key(video) {
     val context = LocalContext.current
-    val controller = remember(context) { PlayerController(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val saveProgress: (PlaybackPosition?) -> Unit = remember(video, settings, progressStore) {
+        { position ->
+            if (settings.autoResume && position != null) {
+                progressStore.save(video, position.positionMs, position.durationMs, position.ended)
+            }
+        }
+    }
+    val controller = remember(context, saveProgress) {
+        PlayerController(context, onProgressCheckpoint = saveProgress)
+    }
     val player by controller.player.collectAsState()
     val playbackSpeed by controller.playbackSpeed.collectAsState()
     val repeatOne by controller.repeatOne.collectAsState()
+    val isPlaying by controller.isPlaying.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val state = remember(video, settings) {
@@ -127,10 +149,40 @@ fun PlayerScreen(
     LaunchedEffect(controller, repository, video) {
         val problem = repository.checkPlayability(video).toBlockReason()
         state.onBlockReasonResolved(problem)
-        if (problem == null) controller.play(video)
+        if (problem == null) {
+            val resumePositionMs = if (settings.autoResume) progressStore.load(video) else null
+            if (resumePositionMs != null) {
+                state.showResumeHint(resumePositionMs)
+            }
+            controller.play(video, startPositionMs = resumePositionMs ?: 0L)
+        }
     }
     DisposableEffect(controller) {
-        onDispose { controller.release() }
+        onDispose {
+            saveProgress(controller.currentPosition())
+            controller.release()
+        }
+    }
+    DisposableEffect(lifecycleOwner, controller, saveProgress) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                saveProgress(controller.currentPosition())
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(controller, isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(PROGRESS_SAVE_INTERVAL_MS.milliseconds)
+            saveProgress(controller.currentPosition())
+        }
+    }
+    LaunchedEffect(state.resumeHintPositionMs) {
+        if (state.resumeHintPositionMs == null) return@LaunchedEffect
+        delay(RESUME_HINT_DURATION_MS.milliseconds)
+        state.dismissResumeHint()
     }
     LaunchedEffect(player) {
         state.onPlayerReadyChanged(player != null)
@@ -249,6 +301,20 @@ fun PlayerScreen(
             )
         }
 
+        val resumePositionMs = state.resumeHintPositionMs
+        if (state.showResumeHint && resumePositionMs != null) {
+            ResumeHintBar(
+                positionMs = resumePositionMs,
+                insets = controlsInsets,
+                onRestart = {
+                    controller.restart()
+                    progressStore.clear(video)
+                    state.dismissResumeHint()
+                },
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+        }
+
         val activePanel = state.panel
         if (activePanel != null) {
             key(activePanel) {
@@ -363,6 +429,44 @@ private fun TopBar(
         )
         IconButton(onClick = onMenu) {
             Icon(Icons.Default.MoreVert, contentDescription = "更多选项", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun ResumeHintBar(
+    positionMs: Long,
+    insets: WindowInsets,
+    onRestart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, bottom = 112.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xCC202020))
+            .heightIn(min = 44.dp)
+            .padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "已续播至 ${formatTimestamp(positionMs)}",
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            text = "·",
+            color = Color.White.copy(alpha = 0.5f),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+        TextButton(
+            onClick = onRestart,
+            colors = ButtonDefaults.textButtonColors(contentColor = PLAYER_ACCENT),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Text("从头播放", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

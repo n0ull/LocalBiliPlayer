@@ -216,6 +216,47 @@ class PlayerStateTest {
     }
 
     @Test
+    fun resumeHintShowsFormatsAndHidesOnPanelLockErrorOrDismiss() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.showResumeHint(0L)
+        assertFalse(state.showResumeHint)
+
+        state.showResumeHint(85_000L)
+        assertEquals(85_000L, state.resumeHintPositionMs)
+        assertTrue(state.showResumeHint)
+
+        state.openPanel(PlaybackPanel.More)
+        assertFalse(state.showResumeHint)
+        state.dismissPanel()
+        assertTrue(state.showResumeHint)
+
+        state.lock()
+        assertFalse(state.showResumeHint)
+        assertNull(state.resumeHintPositionMs)
+
+        state.unlock()
+        state.showResumeHint(90_000L)
+        assertTrue(state.showResumeHint)
+        state.dismissResumeHint()
+        assertFalse(state.showResumeHint)
+
+        state.showResumeHint(90_000L)
+        state.onBlockReasonResolved("无法播放此缓存")
+        assertFalse(state.showResumeHint)
+        assertNull(state.resumeHintPositionMs)
+
+        assertEquals("00:00", formatTimestamp(-100L))
+        assertEquals("01:25", formatTimestamp(85_000L))
+        assertEquals("1:05:09", formatTimestamp(3_909_000L))
+    }
+
+    @Test
     fun blockReasonClearsLoadingLockAndPanelWhileKeepingTopBar() {
         val state = PlayerState(
             initialOrientation = ScreenOrientation.Landscape,

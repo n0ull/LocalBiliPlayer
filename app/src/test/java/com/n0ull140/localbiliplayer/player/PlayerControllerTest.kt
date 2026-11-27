@@ -1,5 +1,7 @@
 package com.n0ull140.localbiliplayer.player
 
+import android.os.Bundle
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import org.junit.Assert.assertEquals
@@ -14,34 +16,39 @@ class PlayerControllerTest {
 
     @Test
     fun initialStateUsesDefaultsAndIgnoresInvalidSpeed() {
-        val controller = PlayerController { error("unexpected player creation") }
+        val controller = PlayerController(createPlayer = { _, _ -> error("unexpected player creation") })
 
         assertNull(controller.player.value)
+        assertFalse(controller.isPlaying.value)
+        assertNull(controller.currentPosition())
         assertEquals(1f, controller.playbackSpeed.value, 0f)
         assertFalse(controller.repeatOne.value)
 
         controller.setPlaybackSpeed(0f)
         controller.setPlaybackSpeed(-1f)
+        controller.setPlaybackSpeed(Float.NaN)
+        controller.setPlaybackSpeed(Float.POSITIVE_INFINITY)
         assertEquals(1f, controller.playbackSpeed.value, 0f)
     }
 
     @Test
     fun parametersConfiguredBeforeAttachApplyToAttachedPlayer() {
-        val controller = PlayerController { error("unused") }
-        val fake = FakePlayer()
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val fake = FakePlayer(isPlaying = true)
 
         controller.setPlaybackSpeed(1.5f)
         controller.setRepeatOne(true)
         controller.attachPlayer(fake.proxy)
 
         assertSame(fake.proxy, controller.player.value)
+        assertTrue(controller.isPlaying.value)
         assertEquals(1.5f, fake.playbackParameters.speed, 0f)
         assertEquals(Player.REPEAT_MODE_ONE, fake.repeatMode)
     }
 
     @Test
     fun settersAndPlayerCallbacksStaySynchronizedInBothDirections() {
-        val controller = PlayerController { error("unused") }
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
         val fake = FakePlayer()
         controller.attachPlayer(fake.proxy)
 
@@ -58,16 +65,18 @@ class PlayerControllerTest {
 
     @Test
     fun reattachingOrReleasingDetachesListenerAndReleasesPreviousPlayer() {
-        val controller = PlayerController { error("unused") }
-        val first = FakePlayer()
-        val second = FakePlayer()
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val first = FakePlayer(isPlaying = true)
+        val second = FakePlayer(isPlaying = false)
 
         controller.attachPlayer(first.proxy)
-        controller.attachPlayer(second.proxy)
+        assertTrue(controller.isPlaying.value)
 
+        controller.attachPlayer(second.proxy)
         assertTrue(first.released)
         assertTrue(first.listeners.isEmpty())
         assertSame(second.proxy, controller.player.value)
+        assertFalse(controller.isPlaying.value)
 
         // 旧播放器的过期回调不得覆盖当前状态
         first.dispatchPlaybackParametersChanged(PlaybackParameters(0.5f))
@@ -75,13 +84,82 @@ class PlayerControllerTest {
 
         controller.release()
         assertNull(controller.player.value)
+        assertFalse(controller.isPlaying.value)
         assertTrue(second.released)
         assertTrue(second.listeners.isEmpty())
     }
 
-    private class FakePlayer {
-        var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
-        var repeatMode: Int = Player.REPEAT_MODE_OFF
+    @Test
+    fun currentPositionFiltersIdleAndErrorAndEmitsCheckpointsOnPauseAndEnd() {
+        val checkpoints = mutableListOf<PlaybackPosition>()
+        val controller = PlayerController(
+            createPlayer = { _, _ -> error("unused") },
+            onProgressCheckpoint = { checkpoints += it },
+        )
+        val fake = FakePlayer(
+            playbackState = Player.STATE_IDLE,
+            currentPosition = 32_000L,
+            duration = 120_000L,
+        )
+        controller.attachPlayer(fake.proxy)
+
+        assertNull(controller.currentPosition())
+
+        fake.playbackState = Player.STATE_READY
+        assertEquals(
+            PlaybackPosition(positionMs = 32_000L, durationMs = 120_000L, ended = false),
+            controller.currentPosition(),
+        )
+
+        fake.dispatchIsPlayingChanged(true)
+        assertTrue(controller.isPlaying.value)
+        assertTrue(checkpoints.isEmpty())
+
+        fake.currentPosition = 48_000L
+        fake.dispatchIsPlayingChanged(false)
+        assertFalse(controller.isPlaying.value)
+        assertEquals(
+            listOf(PlaybackPosition(positionMs = 48_000L, durationMs = 120_000L, ended = false)),
+            checkpoints,
+        )
+
+        fake.currentPosition = 120_000L
+        fake.dispatchPlaybackStateChanged(Player.STATE_ENDED)
+        assertEquals(
+            PlaybackPosition(positionMs = 120_000L, durationMs = 120_000L, ended = true),
+            checkpoints.last(),
+        )
+
+        fake.playerError = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        assertNull(controller.currentPosition())
+    }
+
+    @Test
+    fun restartSeeksToZeroAndStartsPlayback() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val fake = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 60_000L,
+            playWhenReady = false,
+        )
+        controller.attachPlayer(fake.proxy)
+
+        controller.restart()
+
+        assertEquals(0L, fake.currentPosition)
+        assertTrue(fake.playWhenReady)
+    }
+
+    private class FakePlayer(
+        var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT,
+        var repeatMode: Int = Player.REPEAT_MODE_OFF,
+        var playbackState: Int = Player.STATE_READY,
+        var currentPosition: Long = 0L,
+        var duration: Long = 0L,
+        var isPlaying: Boolean = false,
+        var playWhenReady: Boolean = true,
+        var playerError: PlaybackException? = null,
+    ) {
         var released: Boolean = false
         val listeners = mutableListOf<Player.Listener>()
 
@@ -98,6 +176,20 @@ class PlayerControllerTest {
                 "getRepeatMode" -> repeatMode
                 "setRepeatMode" -> {
                     repeatMode = args[0] as Int
+                    Unit
+                }
+                "getPlaybackState" -> playbackState
+                "getCurrentPosition" -> currentPosition
+                "getDuration" -> duration
+                "isPlaying" -> isPlaying
+                "getPlayWhenReady" -> playWhenReady
+                "setPlayWhenReady" -> {
+                    playWhenReady = args[0] as Boolean
+                    Unit
+                }
+                "getPlayerError" -> playerError
+                "seekTo" -> {
+                    currentPosition = args[0] as Long
                     Unit
                 }
                 "addListener" -> {
@@ -127,6 +219,16 @@ class PlayerControllerTest {
         fun dispatchRepeatModeChanged(mode: Int) {
             repeatMode = mode
             listeners.toList().forEach { it.onRepeatModeChanged(mode) }
+        }
+
+        fun dispatchIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+            listeners.toList().forEach { it.onIsPlayingChanged(playing) }
+        }
+
+        fun dispatchPlaybackStateChanged(state: Int) {
+            playbackState = state
+            listeners.toList().forEach { it.onPlaybackStateChanged(state) }
         }
 
         private fun defaultValue(returnType: Class<*>): Any? = when (returnType) {
