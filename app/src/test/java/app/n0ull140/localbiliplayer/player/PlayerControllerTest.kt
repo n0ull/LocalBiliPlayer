@@ -35,7 +35,7 @@ class PlayerControllerTest {
     @Test
     fun parametersConfiguredBeforeAttachApplyToAttachedPlayer() {
         val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
-        val fake = FakePlayer(isPlaying = true)
+        val fake = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
 
         controller.setPlaybackSpeed(1.5f)
         controller.setRepeatOne(true)
@@ -67,8 +67,8 @@ class PlayerControllerTest {
     @Test
     fun reattachingOrReleasingDetachesListenerAndReleasesPreviousPlayer() {
         val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
-        val first = FakePlayer(isPlaying = true)
-        val second = FakePlayer(isPlaying = false)
+        val first = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
+        val second = FakePlayer(playbackState = Player.STATE_BUFFERING, isPlaying = false, playWhenReady = true)
 
         controller.attachPlayer(first.proxy)
         assertTrue(controller.isPlaying.value)
@@ -91,19 +91,29 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun currentPositionFiltersIdleAndErrorAndEmitsCheckpointsOnPauseAndEnd() {
+    fun currentPositionNormalizesUnsetDurationFiltersIdleAndErrorAndEmitsCheckpoints() {
         val checkpoints = mutableListOf<PlaybackPosition>()
         val controller = PlayerController(
             createPlayer = { _, _ -> error("unused") },
             onProgressCheckpoint = { checkpoints += it },
         )
+        val buffering = FakePlayer(
+            playbackState = Player.STATE_BUFFERING,
+            currentPosition = 0L,
+            duration = C.TIME_UNSET,
+        )
+        controller.attachPlayer(buffering.proxy)
+        assertEquals(
+            PlaybackPosition(positionMs = 0L, durationMs = 0L, ended = false),
+            controller.currentPosition(),
+        )
+
         val fake = FakePlayer(
             playbackState = Player.STATE_IDLE,
             currentPosition = 32_000L,
             duration = 120_000L,
         )
         controller.attachPlayer(fake.proxy)
-
         assertNull(controller.currentPosition())
 
         fake.playbackState = Player.STATE_READY
@@ -131,44 +141,85 @@ class PlayerControllerTest {
             checkpoints.last(),
         )
 
-        fake.playerError = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        val countBeforeError = checkpoints.size
+        val playingForError = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 60_000L,
+            duration = 120_000L,
+            isPlaying = true,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(playingForError.proxy)
+        val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        playingForError.dispatchPlayerError(error)
         assertNull(controller.currentPosition())
+        assertFalse(controller.isPlaying.value)
+        assertEquals(countBeforeError, checkpoints.size)
     }
 
     @Test
-    fun restartSeeksToZeroAndStartsPlayback() {
+    fun restartSeeksToZeroAndStartsPlaybackFromPausedOrEnded() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val paused = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 60_000L,
+            duration = 120_000L,
+            isPlaying = false,
+            playWhenReady = false,
+        )
+        controller.attachPlayer(paused.proxy)
+        controller.restart()
+
+        assertEquals(0L, paused.currentPosition)
+        assertTrue(paused.playWhenReady)
+        assertTrue(controller.isPlaying.value)
+
+        val ended = FakePlayer(
+            playbackState = Player.STATE_ENDED,
+            currentPosition = 120_000L,
+            duration = 120_000L,
+            isPlaying = false,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(ended.proxy)
+        controller.restart()
+
+        assertEquals(0L, ended.currentPosition)
+        assertEquals(Player.STATE_READY, ended.playbackState)
+        assertTrue(ended.playWhenReady)
+        assertTrue(controller.isPlaying.value)
+    }
+
+    @Test
+    fun positionDiscontinuityTickIncreasesMonotonicallyOnAttachCallbackSeekAndRestart() {
         val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
         val fake = FakePlayer(
             playbackState = Player.STATE_READY,
-            currentPosition = 60_000L,
-            playWhenReady = false,
+            currentPosition = 12_345L,
+            duration = 120_000L,
         )
-        controller.attachPlayer(fake.proxy)
-
-        controller.restart()
-
-        assertEquals(0L, fake.currentPosition)
-        assertTrue(fake.playWhenReady)
-    }
-
-    @Test
-    fun positionDiscontinuityTickUpdatesOnAttachRestartAndSeekCallback() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
-        val fake = FakePlayer(currentPosition = 12_345L)
         assertEquals(0L, controller.currentPositionMs())
         val initialTick = controller.positionDiscontinuityTick.value
 
         controller.attachPlayer(fake.proxy)
+        val afterAttachTick = controller.positionDiscontinuityTick.value
         assertEquals(12_345L, controller.currentPositionMs())
-        assertEquals(initialTick + 1, controller.positionDiscontinuityTick.value)
+        assertTrue(afterAttachTick > initialTick)
 
         fake.dispatchPositionDiscontinuity(20_000L)
+        val afterDiscontinuityTick = controller.positionDiscontinuityTick.value
         assertEquals(20_000L, controller.currentPositionMs())
-        assertEquals(initialTick + 2, controller.positionDiscontinuityTick.value)
+        assertTrue(afterDiscontinuityTick > afterAttachTick)
+
+        controller.seekTo(35_000L)
+        val afterSeekTick = controller.positionDiscontinuityTick.value
+        assertEquals(35_000L, controller.currentPositionMs())
+        assertTrue(afterSeekTick > afterDiscontinuityTick)
 
         controller.restart()
+        val afterRestartTick = controller.positionDiscontinuityTick.value
         assertEquals(0L, controller.currentPositionMs())
-        assertEquals(initialTick + 3, controller.positionDiscontinuityTick.value)
+        assertTrue(afterRestartTick > afterSeekTick)
     }
 
     @Test
@@ -176,18 +227,19 @@ class PlayerControllerTest {
         val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
         assertFalse(controller.hasPlayerError.value)
 
-        val fake = FakePlayer()
+        val fake = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
         controller.attachPlayer(fake.proxy)
         assertFalse(controller.hasPlayerError.value)
 
         val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
         fake.dispatchPlayerError(error)
         assertTrue(controller.hasPlayerError.value)
+        assertFalse(controller.isPlaying.value)
 
         fake.dispatchPlayerError(null)
         assertFalse(controller.hasPlayerError.value)
 
-        val brokenPlayer = FakePlayer(playerError = error)
+        val brokenPlayer = FakePlayer(playbackState = Player.STATE_IDLE, playerError = error)
         controller.attachPlayer(brokenPlayer.proxy)
         assertTrue(controller.hasPlayerError.value)
 
@@ -201,11 +253,11 @@ class PlayerControllerTest {
         assertEquals(0L, controller.durationMs())
         assertEquals(90_000L, controller.durationMs(90_000L))
 
-        val unsetDurationPlayer = FakePlayer(duration = C.TIME_UNSET)
+        val unsetDurationPlayer = FakePlayer()
         controller.attachPlayer(unsetDurationPlayer.proxy)
         assertEquals(90_000L, controller.durationMs(90_000L))
 
-        val readyPlayer = FakePlayer(duration = 240_000L)
+        val readyPlayer = FakePlayer(playbackState = Player.STATE_READY, duration = 240_000L)
         controller.attachPlayer(readyPlayer.proxy)
         assertEquals(240_000L, controller.durationMs(90_000L))
     }
@@ -230,6 +282,7 @@ class PlayerControllerTest {
             playbackState = Player.STATE_READY,
             currentPosition = 10_000L,
             duration = 120_000L,
+            isPlaying = true,
             playWhenReady = true,
         )
         controller.attachPlayer(playingPlayer.proxy)
@@ -237,13 +290,14 @@ class PlayerControllerTest {
         assertTrue(controller.seekTo(42_500L))
         assertEquals(42_500L, playingPlayer.currentPosition)
         assertTrue(playingPlayer.playWhenReady)
-        assertEquals(playingTick + 1, controller.positionDiscontinuityTick.value)
+        assertTrue(controller.positionDiscontinuityTick.value > playingTick)
         assertEquals(PlaybackPosition(42_500L, 120_000L, ended = false), checkpoints.last())
 
         val pausedPlayer = FakePlayer(
             playbackState = Player.STATE_READY,
             currentPosition = 30_000L,
             duration = 120_000L,
+            isPlaying = false,
             playWhenReady = false,
         )
         controller.attachPlayer(pausedPlayer.proxy)
@@ -285,11 +339,11 @@ class PlayerControllerTest {
     private class FakePlayer(
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT,
         var repeatMode: Int = Player.REPEAT_MODE_OFF,
-        var playbackState: Int = Player.STATE_READY,
+        var playbackState: Int = Player.STATE_BUFFERING,
         var currentPosition: Long = 0L,
-        var duration: Long = 0L,
+        var duration: Long = C.TIME_UNSET,
         var isPlaying: Boolean = false,
-        var playWhenReady: Boolean = true,
+        var playWhenReady: Boolean = false,
         var playerError: PlaybackException? = null,
     ) {
         var released: Boolean = false
@@ -298,16 +352,24 @@ class PlayerControllerTest {
         val proxy: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,
             arrayOf(Player::class.java),
-        ) { _, method, args ->
+        ) { proxyInstance, method, args ->
             when (method.name) {
                 "getPlaybackParameters" -> playbackParameters
                 "setPlaybackParameters" -> {
-                    playbackParameters = args[0] as PlaybackParameters
+                    val next = args[0] as PlaybackParameters
+                    if (playbackParameters != next) {
+                        playbackParameters = next
+                        listeners.toList().forEach { it.onPlaybackParametersChanged(next) }
+                    }
                     Unit
                 }
                 "getRepeatMode" -> repeatMode
                 "setRepeatMode" -> {
-                    repeatMode = args[0] as Int
+                    val next = args[0] as Int
+                    if (repeatMode != next) {
+                        repeatMode = next
+                        listeners.toList().forEach { it.onRepeatModeChanged(next) }
+                    }
                     Unit
                 }
                 "getPlaybackState" -> playbackState
@@ -317,11 +379,41 @@ class PlayerControllerTest {
                 "getPlayWhenReady" -> playWhenReady
                 "setPlayWhenReady" -> {
                     playWhenReady = args[0] as Boolean
+                    val nextPlaying = playbackState == Player.STATE_READY && playerError == null && playWhenReady
+                    if (isPlaying != nextPlaying) {
+                        isPlaying = nextPlaying
+                        listeners.toList().forEach { it.onIsPlayingChanged(nextPlaying) }
+                    }
                     Unit
                 }
                 "getPlayerError" -> playerError
                 "seekTo" -> {
-                    currentPosition = args[0] as Long
+                    val oldPos = currentPosition
+                    val newPos = (args[0] as Long).coerceAtLeast(0L)
+                    currentPosition = newPos
+                    val oldInfo = Player.PositionInfo(null, 0, null, null, 0, oldPos, oldPos, 0, 0)
+                    val newInfo = Player.PositionInfo(null, 0, null, null, 0, newPos, newPos, 0, 0)
+                    listeners.toList().forEach {
+                        it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
+                    }
+                    if (duration > 0L && newPos >= duration) {
+                        if (isPlaying) {
+                            isPlaying = false
+                            listeners.toList().forEach { it.onIsPlayingChanged(false) }
+                        }
+                        if (playbackState != Player.STATE_ENDED) {
+                            playbackState = Player.STATE_ENDED
+                            listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_ENDED) }
+                        }
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        playbackState = Player.STATE_READY
+                        listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_READY) }
+                        val nextPlaying = playWhenReady && playerError == null
+                        if (isPlaying != nextPlaying) {
+                            isPlaying = nextPlaying
+                            listeners.toList().forEach { it.onIsPlayingChanged(nextPlaying) }
+                        }
+                    }
                     Unit
                 }
                 "addListener" -> {
@@ -336,10 +428,10 @@ class PlayerControllerTest {
                     released = true
                     Unit
                 }
-                "equals" -> false
+                "equals" -> args?.getOrNull(0) === proxyInstance
                 "hashCode" -> System.identityHashCode(this)
                 "toString" -> "FakePlayer"
-                else -> defaultValue(method.returnType)
+                else -> throw UnsupportedOperationException("Unexpected Player method: ${method.name}")
             }
         } as Player
 
@@ -364,28 +456,36 @@ class PlayerControllerTest {
         }
 
         fun dispatchPositionDiscontinuity(newPositionMs: Long) {
-            val dummy = Player.PositionInfo(null, 0, null, null, 0, newPositionMs, newPositionMs, 0, 0)
+            val oldInfo = Player.PositionInfo(null, 0, null, null, 0, currentPosition, currentPosition, 0, 0)
+            val newInfo = Player.PositionInfo(null, 0, null, null, 0, newPositionMs, newPositionMs, 0, 0)
             currentPosition = newPositionMs
             listeners.toList().forEach {
-                it.onPositionDiscontinuity(dummy, dummy, Player.DISCONTINUITY_REASON_SEEK)
+                it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
             }
         }
 
         fun dispatchPlayerError(error: PlaybackException?) {
             playerError = error
-            listeners.toList().forEach {
-                if (error != null) it.onPlayerError(error)
-                it.onPlayerErrorChanged(error)
+            if (error != null) {
+                if (isPlaying) {
+                    isPlaying = false
+                    listeners.toList().forEach { it.onIsPlayingChanged(false) }
+                }
+                if (playbackState != Player.STATE_IDLE) {
+                    playbackState = Player.STATE_IDLE
+                    listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_IDLE) }
+                }
+                listeners.toList().forEach {
+                    it.onPlayerError(error)
+                    it.onPlayerErrorChanged(error)
+                }
+            } else {
+                if (playbackState == Player.STATE_IDLE) {
+                    playbackState = Player.STATE_BUFFERING
+                    listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_BUFFERING) }
+                }
+                listeners.toList().forEach { it.onPlayerErrorChanged(null) }
             }
-        }
-
-        private fun defaultValue(returnType: Class<*>): Any? = when (returnType) {
-            java.lang.Boolean.TYPE -> false
-            java.lang.Integer.TYPE -> 0
-            java.lang.Long.TYPE -> 0L
-            java.lang.Float.TYPE -> 0f
-            java.lang.Double.TYPE -> 0.0
-            else -> null
         }
     }
 }

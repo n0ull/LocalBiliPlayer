@@ -130,7 +130,7 @@ class PlayerController internal constructor(
         }
         return PlaybackPosition(
             positionMs = current.currentPosition.coerceAtLeast(0L),
-            durationMs = current.duration,
+            durationMs = effectiveDurationMs(current.duration, 0L),
             ended = current.playbackState == Player.STATE_ENDED,
         )
     }
