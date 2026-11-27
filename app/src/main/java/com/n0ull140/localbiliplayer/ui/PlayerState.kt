@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.n0ull140.localbiliplayer.model.SubtitleCue
+import com.n0ull140.localbiliplayer.model.SubtitleTrack
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
 import java.util.Locale
@@ -12,6 +14,7 @@ internal enum class PlaybackPanel(val title: String) {
     More("播放设置"),
     Media("媒体设置"),
     Resize("画面比例"),
+    Subtitle("字幕"),
     Speed("倍速"),
 }
 
@@ -19,6 +22,7 @@ internal class PlayerState(
     initialOrientation: ScreenOrientation,
     initialResizeMode: ResizeMode,
     initialLandscape: Boolean = initialOrientation == ScreenOrientation.Landscape,
+    initialSubtitlesEnabled: Boolean = true,
 ) {
     var orientation by mutableStateOf(initialOrientation)
         private set
@@ -36,11 +40,20 @@ internal class PlayerState(
         private set
     var blockReason by mutableStateOf<String?>(null)
         private set
+    var hasPlayerError by mutableStateOf(false)
+        private set
     var controllerRevealTick by mutableIntStateOf(0)
         private set
     var resumeHintPositionMs by mutableStateOf<Long?>(null)
         private set
+    var subtitles by mutableStateOf<List<SubtitleTrack>>(emptyList())
+        private set
+    var selectedSubtitleId by mutableStateOf<String?>(null)
+        private set
+    var subtitlesPreferredEnabled by mutableStateOf(initialSubtitlesEnabled)
+        private set
 
+    private val hasPlaybackError: Boolean get() = blockReason != null || hasPlayerError
     val panelOpen: Boolean get() = panel != null
     val nextOrientation: ScreenOrientation
         get() = if (orientation == ScreenOrientation.Portrait) {
@@ -49,12 +62,17 @@ internal class PlayerState(
             ScreenOrientation.Portrait
         }
     val useController: Boolean get() = !locked && !panelOpen
-    val showSystemBars: Boolean get() = !locked && (!isPlayerReady || blockReason != null || controlsVisible || panelOpen)
-    val showTopBar: Boolean get() = !locked && !panelOpen && (!isPlayerReady || blockReason != null || controlsVisible)
+    val showSystemBars: Boolean get() = !locked && (!isPlayerReady || hasPlaybackError || controlsVisible || panelOpen)
+    val showTopBar: Boolean get() = !locked && !panelOpen && (!isPlayerReady || hasPlaybackError || controlsVisible)
     val showLockButton: Boolean
-        get() = isLandscape && !locked && !panelOpen && controlsVisible && isPlayerReady && blockReason == null
-    val showLoading: Boolean get() = !isPlayerReady && blockReason == null
-    val showResumeHint: Boolean get() = !locked && !panelOpen && blockReason == null && resumeHintPositionMs != null
+        get() = isLandscape && !locked && !panelOpen && controlsVisible && isPlayerReady && !hasPlaybackError
+    val showLoading: Boolean get() = !isPlayerReady && !hasPlaybackError
+    val showResumeHint: Boolean get() = !locked && !panelOpen && !hasPlaybackError && resumeHintPositionMs != null
+    val hasSubtitles: Boolean get() = subtitles.isNotEmpty()
+    val activeSubtitleTrack: SubtitleTrack?
+        get() = selectedSubtitleId?.let { id -> subtitles.firstOrNull { it.id == id } }
+    val subtitleSummary: String get() = activeSubtitleTrack?.label ?: "关闭"
+    val showSubtitles: Boolean get() = activeSubtitleTrack != null && !hasPlaybackError
 
     fun onConfigurationChanged(landscape: Boolean) {
         isLandscape = landscape
@@ -66,11 +84,23 @@ internal class PlayerState(
     fun onBlockReasonResolved(reason: String?) {
         blockReason = reason
         if (reason != null) {
-            locked = false
-            panel = null
-            controlsVisible = false
-            resumeHintPositionMs = null
+            clearOverlaysOnError()
         }
+    }
+
+    fun onPlayerErrorChanged(hasError: Boolean) {
+        if (hasPlayerError == hasError) return
+        hasPlayerError = hasError
+        if (hasError) {
+            clearOverlaysOnError()
+        }
+    }
+
+    private fun clearOverlaysOnError() {
+        locked = false
+        panel = null
+        controlsVisible = false
+        resumeHintPositionMs = null
     }
 
     fun onPlayerReadyChanged(ready: Boolean) {
@@ -86,6 +116,19 @@ internal class PlayerState(
 
     fun onControlsVisibilityChanged(visible: Boolean) {
         controlsVisible = visible && useController
+    }
+
+    fun onSubtitlesLoaded(tracks: List<SubtitleTrack>) {
+        subtitles = tracks
+        selectedSubtitleId = if (subtitlesPreferredEnabled) tracks.firstOrNull()?.id else null
+    }
+
+    fun selectSubtitle(trackId: String?) {
+        val resolvedId = trackId?.takeIf { id -> subtitles.any { it.id == id } }
+        selectedSubtitleId = resolvedId
+        subtitlesPreferredEnabled = resolvedId != null
+        panel = null
+        revealControls()
     }
 
     fun showResumeHint(positionMs: Long) {
@@ -127,7 +170,7 @@ internal class PlayerState(
     }
 
     fun lock() {
-        if (!isLandscape || !isPlayerReady || blockReason != null) return
+        if (!isLandscape || !isPlayerReady || hasPlaybackError) return
         locked = true
         panel = null
         controlsVisible = false
@@ -146,6 +189,18 @@ internal class PlayerState(
         }
         controllerRevealTick++
     }
+}
+
+internal fun activeSubtitleCuesAt(cues: List<SubtitleCue>, positionMs: Long): List<String> {
+    if (cues.isEmpty() || positionMs < 0L) return emptyList()
+    val result = mutableListOf<String>()
+    for (cue in cues) {
+        if (cue.startMs > positionMs) break
+        if (positionMs < cue.endMs) {
+            result += cue.text
+        }
+    }
+    return result
 }
 
 internal fun formatSpeed(speed: Float): String {
@@ -174,3 +229,4 @@ internal val PLAYBACK_SPEEDS = listOf(2f, 1.5f, 1.25f, 1f, 0.75f, 0.5f, 0.25f)
 internal const val CONTROLS_TIMEOUT_MS = 3500
 internal const val RESUME_HINT_DURATION_MS = 4_500L
 internal const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
+internal const val SUBTITLE_POLL_INTERVAL_MS = 100L

@@ -42,6 +42,7 @@ class SafCacheSource(
         val meta = EntryJsonParser.parseEntry(readText(entryFile)) ?: return null
 
         // c_<cid> 下的 qn 目录（subtitles 目录不是）
+        val subtitlesDir = cChildren[SUBTITLES_DIR]?.takeIf { it.isDirectory }
         val qnDir =
             cChildren.values.firstOrNull { it.isDirectory && it.name != SUBTITLES_DIR }
                 ?: return null
@@ -67,6 +68,7 @@ class SafCacheSource(
             audioUri = documentUri(audioFile),
             indexUri = qnChildren[INDEX_JSON]?.let(::documentUri),
             coverUri = cChildren[COVER_JPG]?.let(::documentUri),
+            subtitlesDirUri = subtitlesDir?.let(::documentUri),
         )
     }
 

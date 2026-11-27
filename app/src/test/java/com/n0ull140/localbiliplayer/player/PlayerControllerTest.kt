@@ -150,6 +150,50 @@ class PlayerControllerTest {
         assertTrue(fake.playWhenReady)
     }
 
+    @Test
+    fun positionDiscontinuityTickUpdatesOnAttachRestartAndSeekCallback() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val fake = FakePlayer(currentPosition = 12_345L)
+        assertEquals(0L, controller.currentPositionMs())
+        val initialTick = controller.positionDiscontinuityTick.value
+
+        controller.attachPlayer(fake.proxy)
+        assertEquals(12_345L, controller.currentPositionMs())
+        assertEquals(initialTick + 1, controller.positionDiscontinuityTick.value)
+
+        fake.dispatchPositionDiscontinuity(20_000L)
+        assertEquals(20_000L, controller.currentPositionMs())
+        assertEquals(initialTick + 2, controller.positionDiscontinuityTick.value)
+
+        controller.restart()
+        assertEquals(0L, controller.currentPositionMs())
+        assertEquals(initialTick + 3, controller.positionDiscontinuityTick.value)
+    }
+
+    @Test
+    fun hasPlayerErrorTracksListenerCallbacksPreexistingErrorAndRelease() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        assertFalse(controller.hasPlayerError.value)
+
+        val fake = FakePlayer()
+        controller.attachPlayer(fake.proxy)
+        assertFalse(controller.hasPlayerError.value)
+
+        val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        fake.dispatchPlayerError(error)
+        assertTrue(controller.hasPlayerError.value)
+
+        fake.dispatchPlayerError(null)
+        assertFalse(controller.hasPlayerError.value)
+
+        val brokenPlayer = FakePlayer(playerError = error)
+        controller.attachPlayer(brokenPlayer.proxy)
+        assertTrue(controller.hasPlayerError.value)
+
+        controller.release()
+        assertFalse(controller.hasPlayerError.value)
+    }
+
     private class FakePlayer(
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT,
         var repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -229,6 +273,22 @@ class PlayerControllerTest {
         fun dispatchPlaybackStateChanged(state: Int) {
             playbackState = state
             listeners.toList().forEach { it.onPlaybackStateChanged(state) }
+        }
+
+        fun dispatchPositionDiscontinuity(newPositionMs: Long) {
+            val dummy = Player.PositionInfo(null, 0, null, null, 0, newPositionMs, newPositionMs, 0, 0)
+            currentPosition = newPositionMs
+            listeners.toList().forEach {
+                it.onPositionDiscontinuity(dummy, dummy, Player.DISCONTINUITY_REASON_SEEK)
+            }
+        }
+
+        fun dispatchPlayerError(error: PlaybackException?) {
+            playerError = error
+            listeners.toList().forEach {
+                if (error != null) it.onPlayerError(error)
+                it.onPlayerErrorChanged(error)
+            }
         }
 
         private fun defaultValue(returnType: Class<*>): Any? = when (returnType) {

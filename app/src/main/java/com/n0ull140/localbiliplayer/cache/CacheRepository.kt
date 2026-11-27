@@ -2,7 +2,10 @@ package com.n0ull140.localbiliplayer.cache
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import androidx.core.content.edit
+import com.n0ull140.localbiliplayer.model.SubtitleTrack
 import com.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +36,7 @@ enum class CachePlayability {
 }
 
 /**
- * 缓存仓库：管理 SAF 授权状态，并执行扫描与播放前可读性检查。
+ * 缓存仓库：管理 SAF 授权状态，并执行扫描、播放前可读性检查与字幕按需加载。
  * 阶段 4 会在这里加入 Shizuku 源的选择。
  */
 class CacheRepository(
@@ -83,7 +86,50 @@ class CacheRepository(
         )
     }
 
+    suspend fun loadSubtitles(video: VideoItem): List<SubtitleTrack> = withContext(Dispatchers.IO) {
+        val dirUri = video.subtitlesDirUri ?: return@withContext emptyList()
+        val resolver = context.contentResolver
+        try {
+            val parentId = DocumentsContract.getDocumentId(dirUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(dirUri, parentId)
+            val files = resolver.query(childrenUri, SUBTITLE_COLUMNS, null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+                val mimeTypeColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(idColumn) ?: continue
+                        val name = cursor.getString(nameColumn) ?: continue
+                        val mimeType = cursor.getString(mimeTypeColumn)
+                        if (mimeType != Document.MIME_TYPE_DIR && name.endsWith(SUBTITLE_EXT, ignoreCase = true)) {
+                            add(id to name)
+                        }
+                    }
+                }
+            }.orEmpty().sortedBy { it.second }
+
+            loadSubtitleTracks(files) { docId ->
+                val fileUri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId)
+                resolver.openInputStream(fileUri)?.use { it.readBytes().decodeToString() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IOException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        }
+    }
+
     private companion object {
+        val SUBTITLE_COLUMNS = arrayOf(
+            Document.COLUMN_DOCUMENT_ID,
+            Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE,
+        )
+        const val SUBTITLE_EXT = ".subtitle"
         const val PREFS_NAME = "cache"
         const val KEY_TREE_URI = "tree_uri"
     }
@@ -102,4 +148,23 @@ internal fun evaluatePlayability(
     }
     if (text == null) return CachePlayability.Unreadable
     return if (hasDrm(text)) CachePlayability.DrmProtected else CachePlayability.Playable
+}
+
+internal fun loadSubtitleTracks(
+    files: List<Pair<String, String>>,
+    readText: (docId: String) -> String?,
+): List<SubtitleTrack> {
+    val tracks = files.mapNotNull { (docId, name) ->
+        val text = try {
+            readText(docId)
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return@mapNotNull null
+        BiliSubtitleParser.parse(name, text)
+    }
+    return BiliSubtitleParser.sortAndLabelTracks(tracks)
 }

@@ -57,6 +57,7 @@ fun SettingsScreen(
 ) {
     var dialogItem by remember { mutableStateOf<SettingItem?>(null) }
     var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
+    var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
     var showClearProgressDialog by remember { mutableStateOf(false) }
 
@@ -116,6 +117,19 @@ fun SettingsScreen(
                 )
             }
             HorizontalDivider()
+            ListItem(
+                headlineContent = { Text("默认开启字幕") },
+                supportingContent = { Text("有本地字幕时自动开启（播放页切换会同步记住）") },
+                trailingContent = { Switch(checked = subtitlesEnabled, onCheckedChange = null) },
+                modifier = Modifier.toggleable(
+                    value = subtitlesEnabled,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        subtitlesEnabled = enabled
+                        playerSettings.subtitlesEnabled = enabled
+                    },
+                ),
+            )
             ListItem(
                 headlineContent = { Text("自动续播") },
                 supportingContent = { Text("打开视频时从上次播放位置继续") },

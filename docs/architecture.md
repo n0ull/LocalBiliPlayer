@@ -7,18 +7,19 @@
 
 **目标**：一个 Android 本地「兜底播放器」——在 B站 大会员过期或缓存失效后，绕开 B站 App 的会员/有效期校验，**直接播放手机里已缓存的 B站 DASH 音视频流**。只读，不修改、不搬运任何缓存文件。
 
-**非目标（v1）**：
+**非目标（v1 / 当前）**：
 
 - 文件管理（浏览/复制/移动/删除缓存）——由 B站客户端负责。
 - 通用视频文件导入。
-- 弹幕、字幕、分 P、合集、筛选——**v2**。
+- 弹幕、分 P 合并、合集——**v2**。
 - 加密（DRM）内容解密——遇到只标记「不可播」。
 
 ## 2. 已核实的关键事实
 
 | 项 | 结论 |
 |---|---|
-| 缓存结构 | `download/<aid>/c_<cid>/<qn>/{video.m4s, audio.m4s, index.json}`；`c_<cid>/` 下有 `entry.json`、`cover.jpg`、`danmaku.xml/pb`、`subtitles/` |
+| 缓存结构 | `download/<aid>/c_<cid>/<qn>/{video.m4s, audio.m4s, index.json}`；`c_<cid>/` 下有 `entry.json`、`cover.jpg`、`danmaku.xml/pb`、`subtitles/*.subtitle` |
+| 字幕格式 | 共 252 个 `.subtitle` 均位于 `subtitles/`，为 B 站 BCC JSON（`body: [{from, to, content, ...}]`，秒级浮点）；含带 `lang`/`"type": "AIsubtitle"` 的多语言 AI 字幕与无 `lang`/`type` 字段的人工字幕（存在时间重叠条目） |
 | 容器 | `.m4s` 是标准 fragmented MP4（`ftyp`→`moov`(含 `mvex`)→`sidx`→`moof`+`mdat`），**无** PC 版 9 字节前缀；普通播放器不认是容器形态 + 扩展名问题 |
 | 编码 | HEVC(`codecid 12`) / AVC(`7`) / AV1(`13`)；音频 AAC(`codecid 0`) |
 | 编码识别 | `index.json` 的 `codecid` + fMP4 `stsd`（`hev1`/`avc1`/`av01`）交叉验证 |
@@ -101,6 +102,12 @@ audio.m4s ─► ProgressiveMediaSource ─┘
 - 在暂停、播完、播放中定期、切到后台（`ON_STOP`，不暂停后台播放）和退出播放页时保存。
 - 开启「自动续播」（默认开启）时自动从历史位置起播，并在左下角短暂提示「已续播至 mm:ss · 从头播放」；可在设置页关闭「自动续播」或清除全部续播记录。
 
+### 字幕
+
+- 扫描阶段复用 `c_<cid>/` 列目录结果顺带记录 `subtitlesDirUri`（零额外 Binder 耗时）；`ScanResultStore` 快照升至 v2（旧快照自动失效并引导重新扫描一次）。
+- 进播放页后在后台按需读取 `subtitles/*.subtitle` 并解析（`BiliSubtitleParser`），不阻塞起播。
+- 默认开启并持久化记住是否开启字幕（可在设置页「默认开启字幕」或播放页「媒体设置 → 字幕」开关与切换）；开启时优先选人工字幕（中文优先），其次中文 AI、英语 AI、其他轨道；支持重叠时间轴多行同时显示。
+
 ### 首页筛选（v2）
 
 - `LibraryFilter` 使用已有缓存的尺寸、画质、时长和 UP 主显示名。每项单选，组合条件须同时满足。时长三档为不足 5 分钟、5 分钟至不足 20 分钟、20 分钟及以上。
@@ -161,4 +168,4 @@ data class VideoItem(
 ## 10. 未决问题
 
 - **Shizuku 降级引导的具体流程**（首次运行如何提示、如何配对）——实现时细化。
-- v2 功能（弹幕/字幕/分 P/合集）的具体形态——v1 落地后再议。
+- 其余 v2 功能（弹幕/分 P 合并/合集）的具体形态——后续再议。

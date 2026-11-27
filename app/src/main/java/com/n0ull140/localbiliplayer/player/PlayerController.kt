@@ -2,6 +2,7 @@ package com.n0ull140.localbiliplayer.player
 
 import android.content.Context
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -50,6 +51,12 @@ class PlayerController internal constructor(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _hasPlayerError = MutableStateFlow(false)
+    val hasPlayerError: StateFlow<Boolean> = _hasPlayerError.asStateFlow()
+
+    private val _positionDiscontinuityTick = MutableStateFlow(0)
+    val positionDiscontinuityTick: StateFlow<Int> = _positionDiscontinuityTick.asStateFlow()
+
     private val playerListener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             _playbackSpeed.value = playbackParameters.speed
@@ -71,6 +78,22 @@ class PlayerController internal constructor(
                 currentPosition()?.let(onProgressCheckpoint)
             }
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _hasPlayerError.value = true
+        }
+
+        override fun onPlayerErrorChanged(error: PlaybackException?) {
+            _hasPlayerError.value = error != null
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            _positionDiscontinuityTick.value++
+        }
     }
 
     fun play(video: VideoItem, startPositionMs: Long = 0L) {
@@ -83,14 +106,19 @@ class PlayerController internal constructor(
         applyParameters(nextPlayer)
         nextPlayer.addListener(playerListener)
         _isPlaying.value = nextPlayer.isPlaying
+        _hasPlayerError.value = nextPlayer.playerError != null
         _player.value = nextPlayer
+        _positionDiscontinuityTick.value++
     }
 
     fun restart() {
         val current = _player.value ?: return
         current.seekTo(0L)
         current.playWhenReady = true
+        _positionDiscontinuityTick.value++
     }
+
+    fun currentPositionMs(): Long = _player.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
     fun currentPosition(): PlaybackPosition? {
         val current = _player.value ?: return null
@@ -126,6 +154,7 @@ class PlayerController internal constructor(
         val current = _player.value ?: return
         _player.value = null
         _isPlaying.value = false
+        _hasPlayerError.value = false
         current.removeListener(playerListener)
         current.release()
     }

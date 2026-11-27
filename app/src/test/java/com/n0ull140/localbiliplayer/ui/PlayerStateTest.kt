@@ -1,6 +1,8 @@
 package com.n0ull140.localbiliplayer.ui
 
 import com.n0ull140.localbiliplayer.cache.CachePlayability
+import com.n0ull140.localbiliplayer.model.SubtitleCue
+import com.n0ull140.localbiliplayer.model.SubtitleTrack
 import com.n0ull140.localbiliplayer.player.ResizeMode
 import com.n0ull140.localbiliplayer.player.ScreenOrientation
 import org.junit.Assert.assertEquals
@@ -254,6 +256,114 @@ class PlayerStateTest {
         assertEquals("00:00", formatTimestamp(-100L))
         assertEquals("01:25", formatTimestamp(85_000L))
         assertEquals("1:05:09", formatTimestamp(3_909_000L))
+    }
+
+    @Test
+    fun subtitlesLoadRespectPreferenceAndStayVisibleWhenLocked() {
+        val tracks = listOf(
+            SubtitleTrack("human", null, isAi = false, label = "字幕", cues = listOf(SubtitleCue(0L, 1000L, "a"))),
+            SubtitleTrack("zh_ai", "zh", isAi = true, label = "中文（AI）", cues = listOf(SubtitleCue(0L, 1000L, "b"))),
+        )
+
+        val disabledState = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = false,
+        )
+        disabledState.onSubtitlesLoaded(tracks)
+        assertTrue(disabledState.hasSubtitles)
+        assertNull(disabledState.selectedSubtitleId)
+        assertEquals("关闭", disabledState.subtitleSummary)
+        assertFalse(disabledState.showSubtitles)
+
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(tracks)
+        assertEquals("human", state.selectedSubtitleId)
+        assertEquals("字幕", state.subtitleSummary)
+        assertTrue(state.showSubtitles)
+
+        state.selectSubtitle("zh_ai")
+        assertEquals("zh_ai", state.selectedSubtitleId)
+        assertTrue(state.subtitlesPreferredEnabled)
+
+        state.lock()
+        assertTrue(state.showSubtitles)
+
+        state.unlock()
+        state.selectSubtitle(null)
+        assertNull(state.selectedSubtitleId)
+        assertFalse(state.subtitlesPreferredEnabled)
+        assertFalse(state.showSubtitles)
+
+        state.selectSubtitle("zh_ai")
+        state.onBlockReasonResolved("无法播放此缓存")
+        assertFalse(state.showSubtitles)
+    }
+
+    @Test
+    fun playerErrorHidesSubtitlesAndOverlaysAndClearsLockWhilePreservingSelection() {
+        val track = SubtitleTrack(
+            id = "zh_ai",
+            languageCode = "zh",
+            isAi = true,
+            label = "中文（AI）",
+            cues = listOf(SubtitleCue(0L, 1000L, "b")),
+        )
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(listOf(track))
+        state.showResumeHint(30_000L)
+        state.lock()
+        assertTrue(state.locked)
+        assertTrue(state.showSubtitles)
+
+        state.onPlayerErrorChanged(true)
+        assertTrue(state.hasPlayerError)
+        assertFalse(state.showSubtitles)
+        assertNull(state.resumeHintPositionMs)
+        assertFalse(state.showResumeHint)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertEquals("zh_ai", state.selectedSubtitleId)
+
+        // 报错期间不允许再次锁屏
+        state.lock()
+        assertFalse(state.locked)
+
+        state.onPlayerErrorChanged(false)
+        assertFalse(state.hasPlayerError)
+        assertTrue(state.showSubtitles)
+    }
+
+    @Test
+    fun activeSubtitleCuesAtRespectsHalfOpenIntervalsAndOverlaps() {
+        val cues = listOf(
+            SubtitleCue(0L, 1667L, "第一行"),
+            SubtitleCue(1034L, 2726L, "第二行"),
+            SubtitleCue(3000L, 4000L, "第三行"),
+        )
+
+        assertEquals(listOf("第一行"), activeSubtitleCuesAt(cues, 0L))
+        assertEquals(listOf("第一行", "第二行"), activeSubtitleCuesAt(cues, 1034L))
+        assertEquals(listOf("第二行"), activeSubtitleCuesAt(cues, 1667L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, 2726L))
+        assertEquals(listOf("第三行"), activeSubtitleCuesAt(cues, 3500L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, 4000L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, -1L))
     }
 
     @Test

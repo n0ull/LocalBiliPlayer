@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -61,7 +63,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,7 +82,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -133,6 +139,8 @@ fun PlayerScreen(
     val playbackSpeed by controller.playbackSpeed.collectAsState()
     val repeatOne by controller.repeatOne.collectAsState()
     val isPlaying by controller.isPlaying.collectAsState()
+    val hasPlayerError by controller.hasPlayerError.collectAsState()
+    val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val state = remember(video, settings) {
@@ -140,11 +148,18 @@ fun PlayerScreen(
             initialOrientation = if (video.isPortrait) settings.portraitDefault else settings.landscapeDefault,
             initialResizeMode = settings.resizeMode,
             initialLandscape = isLandscapeConfig,
+            initialSubtitlesEnabled = settings.subtitlesEnabled,
         )
     }
+    var activeSubtitleLines by remember(video) { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(isLandscapeConfig) {
         state.onConfigurationChanged(isLandscapeConfig)
+    }
+    LaunchedEffect(repository, video) {
+        if (video.subtitlesDirUri != null) {
+            state.onSubtitlesLoaded(repository.loadSubtitles(video))
+        }
     }
     LaunchedEffect(controller, repository, video) {
         val problem = repository.checkPlayability(video).toBlockReason()
@@ -179,6 +194,22 @@ fun PlayerScreen(
             saveProgress(controller.currentPosition())
         }
     }
+    LaunchedEffect(controller, state.activeSubtitleTrack, isPlaying, positionDiscontinuityTick) {
+        val track = state.activeSubtitleTrack
+        if (track == null) {
+            activeSubtitleLines = emptyList()
+            return@LaunchedEffect
+        }
+        activeSubtitleLines = activeSubtitleCuesAt(track.cues, controller.currentPositionMs())
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(SUBTITLE_POLL_INTERVAL_MS.milliseconds)
+            val nextLines = activeSubtitleCuesAt(track.cues, controller.currentPositionMs())
+            if (nextLines != activeSubtitleLines) {
+                activeSubtitleLines = nextLines
+            }
+        }
+    }
     LaunchedEffect(state.resumeHintPositionMs) {
         if (state.resumeHintPositionMs == null) return@LaunchedEffect
         delay(RESUME_HINT_DURATION_MS.milliseconds)
@@ -186,6 +217,9 @@ fun PlayerScreen(
     }
     LaunchedEffect(player) {
         state.onPlayerReadyChanged(player != null)
+    }
+    LaunchedEffect(hasPlayerError) {
+        state.onPlayerErrorChanged(hasPlayerError)
     }
 
     PlaybackWindow(state.orientation, state.showSystemBars)
@@ -274,6 +308,21 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        if (state.showSubtitles && activeSubtitleLines.isNotEmpty()) {
+            val bottomOffset = when {
+                state.showResumeHint -> 164.dp
+                state.controlsVisible -> 112.dp
+                state.isLandscape -> 24.dp
+                else -> 40.dp
+            }
+            SubtitleOverlay(
+                lines = activeSubtitleLines,
+                insets = controlsInsets,
+                bottomPadding = bottomOffset,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
         if (state.showLoading) {
             CircularProgressIndicator(
                 color = Color.White,
@@ -328,6 +377,7 @@ fun PlayerScreen(
                         panel = activePanel,
                         state = state,
                         controller = controller,
+                        settings = settings,
                         player = player,
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
@@ -351,6 +401,7 @@ private fun ColumnScope.PlaybackPanelContent(
     panel: PlaybackPanel,
     state: PlayerState,
     controller: PlayerController,
+    settings: PlayerSettings,
     player: Player?,
     playbackSpeed: Float,
     repeatOne: Boolean,
@@ -372,6 +423,11 @@ private fun ColumnScope.PlaybackPanelContent(
             MenuRow("画面比例", trailing = state.resizeMode.shortLabel) {
                 state.openPanel(PlaybackPanel.Resize)
             }
+            if (state.hasSubtitles) {
+                MenuRow("字幕", trailing = state.subtitleSummary) {
+                    state.openPanel(PlaybackPanel.Subtitle)
+                }
+            }
             val canSelectAudioTrack = player != null &&
                 player.isCommandAvailable(Player.COMMAND_GET_TRACKS) &&
                 player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
@@ -388,6 +444,18 @@ private fun ColumnScope.PlaybackPanelContent(
         PlaybackPanel.Resize -> ResizeMode.entries.forEach { mode ->
             MenuRadioRow(mode.label, selected = mode == state.resizeMode) {
                 state.selectResizeMode(mode)
+            }
+        }
+        PlaybackPanel.Subtitle -> {
+            MenuRadioRow("关闭", selected = state.selectedSubtitleId == null) {
+                settings.subtitlesEnabled = false
+                state.selectSubtitle(null)
+            }
+            state.subtitles.forEach { track ->
+                MenuRadioRow(track.label, selected = track.id == state.selectedSubtitleId) {
+                    settings.subtitlesEnabled = true
+                    state.selectSubtitle(track.id)
+                }
             }
         }
         PlaybackPanel.Speed -> PLAYBACK_SPEEDS.forEach { speed ->
@@ -467,6 +535,36 @@ private fun ResumeHintBar(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         ) {
             Text("从头播放", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun SubtitleOverlay(
+    lines: List<String>,
+    insets: WindowInsets,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 24.dp, vertical = 0.dp)
+            .padding(bottom = bottomPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        lines.forEach { line ->
+            Text(
+                text = line,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .background(Color(0xB3000000), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
         }
     }
 }

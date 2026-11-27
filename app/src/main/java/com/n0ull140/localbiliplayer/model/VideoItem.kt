@@ -22,6 +22,7 @@ data class VideoItem(
     val audioUri: Uri,
     val indexUri: Uri?,
     val coverUri: Uri?,
+    val subtitlesDirUri: Uri? = null,
 ) {
     val isPortrait: Boolean get() = height > width
 }

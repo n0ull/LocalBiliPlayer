@@ -56,11 +56,19 @@ class PlayerSettings(context: Context) {
             prefs.edit { putBoolean(KEY_AUTO_RESUME, value) }
         }
 
+    /** 有本地字幕时默认开启字幕（播放页手动切换会同步记住）。 */
+    var subtitlesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SUBTITLES_ENABLED, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_SUBTITLES_ENABLED, value) }
+        }
+
     private companion object {
         const val PREFS_NAME = "player"
         const val KEY_RESIZE = "resizeMode"
         const val KEY_PORTRAIT = "portraitDefault"
         const val KEY_LANDSCAPE = "landscapeDefault"
         const val KEY_AUTO_RESUME = "autoResume"
+        const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
     }
 }

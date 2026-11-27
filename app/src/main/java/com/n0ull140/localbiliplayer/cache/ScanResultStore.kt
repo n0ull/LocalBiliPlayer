@@ -9,7 +9,7 @@ import java.io.File
 
 /**
  * 保存手动扫描的结果，供首页打开时读取。
- * 来源目录（SAF tree uri）变化时缓存自动失效。
+ * 来源目录（SAF tree uri）或快照格式版本变化时缓存自动失效。
  */
 class ScanResultStore(private val context: Context) {
 
@@ -20,6 +20,7 @@ class ScanResultStore(private val context: Context) {
         return try {
             if (!file.exists()) return null
             val root = JSONObject(file.readText())
+            if (root.optInt(KEY_SCHEMA_VERSION, 1) != SCHEMA_VERSION) return null
             if (root.optString(KEY_SOURCE) != sourceUri.toString()) return null
             val arr = root.getJSONArray(KEY_VIDEOS)
             (0 until arr.length()).map { arr.getJSONObject(it).toVideoItem() }
@@ -32,6 +33,7 @@ class ScanResultStore(private val context: Context) {
         val arr = JSONArray()
         videos.forEach { arr.put(it.toJson()) }
         val root = JSONObject()
+            .put(KEY_SCHEMA_VERSION, SCHEMA_VERSION)
             .put(KEY_SOURCE, sourceUri.toString())
             .put(KEY_VIDEOS, arr)
         file.writeText(root.toString())
@@ -53,6 +55,7 @@ class ScanResultStore(private val context: Context) {
         .put("audioUri", audioUri.toString())
         .put(KEY_INDEX_URI, indexUri?.toString() ?: "")
         .put(KEY_COVER_URI, coverUri?.toString() ?: "")
+        .put(KEY_SUBTITLES_DIR_URI, subtitlesDirUri?.toString() ?: "")
 
     private fun JSONObject.toVideoItem(): VideoItem = VideoItem(
         aid = optString("aid"),
@@ -70,13 +73,17 @@ class ScanResultStore(private val context: Context) {
         audioUri = Uri.parse(optString("audioUri")),
         indexUri = optString(KEY_INDEX_URI).ifEmpty { null }?.let(Uri::parse),
         coverUri = optString(KEY_COVER_URI).ifEmpty { null }?.let(Uri::parse),
+        subtitlesDirUri = optString(KEY_SUBTITLES_DIR_URI).ifEmpty { null }?.let(Uri::parse),
     )
 
     private companion object {
         const val FILE_NAME = "scan_result.json"
+        const val SCHEMA_VERSION = 2
+        const val KEY_SCHEMA_VERSION = "schemaVersion"
         const val KEY_SOURCE = "sourceUri"
         const val KEY_VIDEOS = "videos"
         const val KEY_INDEX_URI = "indexUri"
         const val KEY_COVER_URI = "coverUri"
+        const val KEY_SUBTITLES_DIR_URI = "subtitlesDirUri"
     }
 }
