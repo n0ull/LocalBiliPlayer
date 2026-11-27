@@ -1,0 +1,222 @@
+package app.n0ull140.localbiliplayer.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.n0ull140.localbiliplayer.cache.CacheRepository
+import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
+import app.n0ull140.localbiliplayer.player.PlayerSettings
+import app.n0ull140.localbiliplayer.player.ResizeMode
+import app.n0ull140.localbiliplayer.player.ScreenOrientation
+import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+
+private data class Choice(val label: String, val value: String)
+
+private data class SettingItem(
+    val title: String,
+    val options: List<Choice>,
+    val selectedValue: String,
+    val onSelect: (String) -> Unit,
+)
+
+/** 设置页：入口 + 数据驱动的选项列表（新增设置只需加一条 item）。 */
+@Composable
+fun SettingsScreen(
+    repository: CacheRepository,
+    playerSettings: PlayerSettings,
+    progressStore: PlaybackProgressStore,
+    subtitleStyleStore: SubtitleStyleStore,
+    onOpenSubtitleStyle: () -> Unit,
+    onOpenVerify: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var dialogItem by remember { mutableStateOf<SettingItem?>(null) }
+    var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
+    var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
+    val subtitleStyleState by subtitleStyleStore.state.collectAsState()
+    var progressCount by remember { mutableIntStateOf(progressStore.count()) }
+    var showClearProgressDialog by remember { mutableStateOf(false) }
+
+    val items = listOf(
+        SettingItem(
+            title = "默认适应模式",
+            options = ResizeMode.entries.map { Choice(it.label, it.name) },
+            selectedValue = playerSettings.resizeMode.name,
+            onSelect = { playerSettings.resizeMode = ResizeMode.valueOf(it) },
+        ),
+        SettingItem(
+            title = "竖屏视频默认方向",
+            options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
+            selectedValue = playerSettings.portraitDefault.name,
+            onSelect = { playerSettings.portraitDefault = ScreenOrientation.valueOf(it) },
+        ),
+        SettingItem(
+            title = "横屏视频默认方向",
+            options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
+            selectedValue = playerSettings.landscapeDefault.name,
+            onSelect = { playerSettings.landscapeDefault = ScreenOrientation.valueOf(it) },
+        ),
+    )
+
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            ListItem(
+                headlineContent = { Text("验证 / 缓存扫描") },
+                supportingContent = { Text("授权与扫描诊断") },
+                modifier = Modifier.clickable { onOpenVerify() },
+            )
+            HorizontalDivider()
+            items.forEach { item ->
+                ListItem(
+                    headlineContent = { Text(item.title) },
+                    supportingContent = {
+                        Text(item.options.firstOrNull { it.value == item.selectedValue }?.label ?: "")
+                    },
+                    modifier = Modifier.clickable { dialogItem = item },
+                )
+            }
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text("默认开启字幕") },
+                supportingContent = { Text("有本地字幕时自动开启（播放页切换会同步记住）") },
+                trailingContent = { Switch(checked = subtitlesEnabled, onCheckedChange = null) },
+                modifier = Modifier.toggleable(
+                    value = subtitlesEnabled,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        subtitlesEnabled = enabled
+                        playerSettings.subtitlesEnabled = enabled
+                    },
+                ),
+            )
+            ListItem(
+                headlineContent = { Text("字幕样式") },
+                supportingContent = { Text(SubtitleStyleDefaults.summary(subtitleStyleState.activeProfile)) },
+                modifier = Modifier.clickable { onOpenSubtitleStyle() },
+            )
+            ListItem(
+                headlineContent = { Text("自动续播") },
+                supportingContent = { Text("打开视频时从上次播放位置继续") },
+                trailingContent = { Switch(checked = autoResume, onCheckedChange = null) },
+                modifier = Modifier.toggleable(
+                    value = autoResume,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        autoResume = enabled
+                        playerSettings.autoResume = enabled
+                    },
+                ),
+            )
+            ListItem(
+                headlineContent = { Text("清除续播记录") },
+                supportingContent = {
+                    Text(if (progressCount > 0) "已记录 $progressCount 个视频的播放进度" else "暂无续播记录")
+                },
+                modifier = Modifier.clickable(enabled = progressCount > 0) {
+                    showClearProgressDialog = true
+                },
+            )
+        }
+    }
+
+    dialogItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { dialogItem = null },
+            title = { Text(item.title) },
+            text = {
+                Column {
+                    item.options.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    item.onSelect(option.value)
+                                    dialogItem = null
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = option.value == item.selectedValue,
+                                onClick = null,
+                            )
+                            Text(option.label, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { dialogItem = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showClearProgressDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearProgressDialog = false },
+            title = { Text("清除续播记录") },
+            text = { Text("确定清除全部 $progressCount 个视频的播放进度吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        progressStore.clearAll()
+                        progressCount = 0
+                        showClearProgressDialog = false
+                    },
+                ) {
+                    Text("清除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearProgressDialog = false }) { Text("取消") }
+            },
+        )
+    }
+}

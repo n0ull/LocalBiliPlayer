@@ -1,0 +1,542 @@
+package app.n0ull140.localbiliplayer.ui
+
+import app.n0ull140.localbiliplayer.cache.CachePlayability
+import app.n0ull140.localbiliplayer.model.SubtitleCue
+import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.player.ResizeMode
+import app.n0ull140.localbiliplayer.player.ScreenOrientation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerStateTest {
+
+    @Test
+    fun initialUnreadyStateShowsLoadingTopBarAndSystemBarsWithoutLockButton() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+
+        assertTrue(state.showLoading)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertTrue(state.useController)
+        assertFalse(state.showLockButton)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun playerReadyRevealsControlsAndShowsLockButtonOnlyInLandscape() {
+        val landscapeState = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        landscapeState.onPlayerReadyChanged(true)
+
+        assertFalse(landscapeState.showLoading)
+        assertTrue(landscapeState.controlsVisible)
+        assertTrue(landscapeState.showTopBar)
+        assertTrue(landscapeState.showLockButton)
+        assertEquals(1, landscapeState.controllerRevealTick)
+
+        val portraitState = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        portraitState.onPlayerReadyChanged(true)
+
+        assertFalse(portraitState.showLoading)
+        assertTrue(portraitState.controlsVisible)
+        assertTrue(portraitState.showTopBar)
+        assertFalse(portraitState.showLockButton)
+    }
+
+    @Test
+    fun lockOnlyWorksInLandscapeAndBlocksControlsAndPanels() {
+        val portraitState = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        portraitState.onPlayerReadyChanged(true)
+        portraitState.lock()
+        assertFalse(portraitState.locked)
+
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+
+        assertTrue(state.locked)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertFalse(state.showSystemBars)
+        assertFalse(state.showLockButton)
+        assertFalse(state.controlsVisible)
+
+        // 锁定态下控制栏过期回调与打开面板均无效
+        state.onControlsVisibilityChanged(true)
+        state.openPanel(PlaybackPanel.More)
+        assertFalse(state.controlsVisible)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun unlockRestoresControllerAndRevealsControls() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        val tickBeforeUnlock = state.controllerRevealTick
+        state.lock()
+        state.unlock()
+
+        assertFalse(state.locked)
+        assertTrue(state.useController)
+        assertTrue(state.controlsVisible)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertTrue(state.showLockButton)
+        assertEquals(tickBeforeUnlock + 1, state.controllerRevealTick)
+    }
+
+    @Test
+    fun switchingToPortraitAutomaticallyUnlocks() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+        assertTrue(state.locked)
+
+        state.onConfigurationChanged(false)
+
+        assertFalse(state.isLandscape)
+        assertFalse(state.locked)
+        assertTrue(state.useController)
+        assertFalse(state.showLockButton)
+    }
+
+    @Test
+    fun openingPanelDisablesControllerKeepsSystemBarsAndHidesTopBar() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        state.onPlayerReadyChanged(true)
+        state.openPanel(PlaybackPanel.Speed)
+
+        assertEquals(PlaybackPanel.Speed, state.panel)
+        assertTrue(state.panelOpen)
+        assertFalse(state.useController)
+        assertFalse(state.controlsVisible)
+        assertFalse(state.showTopBar)
+        assertFalse(state.showLockButton)
+        assertTrue(state.showSystemBars)
+    }
+
+    @Test
+    fun backDismissesOpenPanelFirstInBothOrientationsAndDelegatesOtherwise() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+        )
+        state.onPlayerReadyChanged(true)
+        assertFalse(state.handleBack())
+
+        state.openPanel(PlaybackPanel.More)
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.onConfigurationChanged(true)
+        state.openPanel(PlaybackPanel.Media)
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+
+        // 锁定态无面板时不拦截返回
+        state.lock()
+        assertFalse(state.handleBack())
+    }
+
+    @Test
+    fun panelActionsUpdateStateDismissPanelAndRevealControls() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.openPanel(PlaybackPanel.More)
+        state.toggleOrientation()
+        assertEquals(ScreenOrientation.Portrait, state.orientation)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.openPanel(PlaybackPanel.Resize)
+        state.selectResizeMode(ResizeMode.Zoom)
+        assertEquals(ResizeMode.Zoom, state.resizeMode)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        state.openPanel(PlaybackPanel.Speed)
+        state.dismissPanel()
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+    }
+
+    @Test
+    fun cachePlayabilityMapsEveryReasonToExpectedBlockMessage() {
+        val mapped = CachePlayability.entries.associateWith { it.toBlockReason() }
+        assertEquals(
+            mapOf(
+                CachePlayability.Playable to null,
+                CachePlayability.NoPermission to "无法读取缓存，请在设置中重新授权",
+                CachePlayability.FileUnavailable to "缓存文件已不可用，请返回列表刷新",
+                CachePlayability.Unreadable to "无法读取缓存，请返回列表刷新后重试",
+                CachePlayability.DrmProtected to "此缓存受 DRM 保护，无法播放",
+            ),
+            mapped,
+        )
+    }
+
+    @Test
+    fun resumeHintShowsFormatsAndHidesOnPanelLockErrorOrDismiss() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.showResumeHint(0L)
+        assertFalse(state.showResumeHint)
+
+        state.showResumeHint(85_000L)
+        assertEquals(85_000L, state.resumeHintPositionMs)
+        assertTrue(state.showResumeHint)
+
+        state.openPanel(PlaybackPanel.More)
+        assertFalse(state.showResumeHint)
+        state.dismissPanel()
+        assertTrue(state.showResumeHint)
+
+        state.lock()
+        assertFalse(state.showResumeHint)
+        assertNull(state.resumeHintPositionMs)
+
+        state.unlock()
+        state.showResumeHint(90_000L)
+        assertTrue(state.showResumeHint)
+        state.dismissResumeHint()
+        assertFalse(state.showResumeHint)
+
+        state.showResumeHint(90_000L)
+        state.onBlockReasonResolved("无法播放此缓存")
+        assertFalse(state.showResumeHint)
+        assertNull(state.resumeHintPositionMs)
+
+        assertEquals("00:00", formatTimestamp(-100L))
+        assertEquals("01:25", formatTimestamp(85_000L))
+        assertEquals("1:05:09", formatTimestamp(3_909_000L))
+    }
+
+    @Test
+    fun subtitlesLoadRespectPreferenceAndStayVisibleWhenLocked() {
+        val tracks = listOf(
+            SubtitleTrack("human", null, isAi = false, label = "字幕", cues = listOf(SubtitleCue(0L, 1000L, "a"))),
+            SubtitleTrack("zh_ai", "zh", isAi = true, label = "中文（AI）", cues = listOf(SubtitleCue(0L, 1000L, "b"))),
+        )
+
+        val disabledState = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = false,
+        )
+        disabledState.onSubtitlesLoaded(tracks)
+        assertTrue(disabledState.hasSubtitles)
+        assertNull(disabledState.selectedSubtitleId)
+        assertEquals("关闭", disabledState.subtitleSummary)
+        assertFalse(disabledState.showSubtitles)
+
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(tracks)
+        assertEquals("human", state.selectedSubtitleId)
+        assertEquals("字幕", state.subtitleSummary)
+        assertTrue(state.showSubtitles)
+
+        state.selectSubtitle("zh_ai")
+        assertEquals("zh_ai", state.selectedSubtitleId)
+        assertTrue(state.subtitlesPreferredEnabled)
+
+        state.lock()
+        assertTrue(state.showSubtitles)
+
+        state.unlock()
+        state.selectSubtitle(null)
+        assertNull(state.selectedSubtitleId)
+        assertFalse(state.subtitlesPreferredEnabled)
+        assertFalse(state.showSubtitles)
+
+        state.selectSubtitle("zh_ai")
+        state.onBlockReasonResolved("无法播放此缓存")
+        assertFalse(state.showSubtitles)
+    }
+
+    @Test
+    fun playerErrorHidesSubtitlesAndOverlaysAndClearsLockWhilePreservingSelection() {
+        val track = SubtitleTrack(
+            id = "zh_ai",
+            languageCode = "zh",
+            isAi = true,
+            label = "中文（AI）",
+            cues = listOf(SubtitleCue(0L, 1000L, "b")),
+        )
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(listOf(track))
+        state.showResumeHint(30_000L)
+        state.lock()
+        assertTrue(state.locked)
+        assertTrue(state.showSubtitles)
+
+        state.onPlayerErrorChanged(true)
+        assertTrue(state.hasPlayerError)
+        assertFalse(state.showSubtitles)
+        assertNull(state.resumeHintPositionMs)
+        assertFalse(state.showResumeHint)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+        assertEquals("zh_ai", state.selectedSubtitleId)
+
+        // 报错期间不允许再次锁屏
+        state.lock()
+        assertFalse(state.locked)
+
+        state.onPlayerErrorChanged(false)
+        assertFalse(state.hasPlayerError)
+        assertTrue(state.showSubtitles)
+    }
+
+    @Test
+    fun activeSubtitleCuesAtRespectsHalfOpenIntervalsAndOverlaps() {
+        val cues = listOf(
+            SubtitleCue(0L, 1667L, "第一行"),
+            SubtitleCue(1034L, 2726L, "第二行"),
+            SubtitleCue(3000L, 4000L, "第三行"),
+        )
+
+        assertEquals(listOf("第一行"), activeSubtitleCuesAt(cues, 0L))
+        assertEquals(listOf("第一行", "第二行"), activeSubtitleCuesAt(cues, 1034L))
+        assertEquals(listOf("第二行"), activeSubtitleCuesAt(cues, 1667L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, 2726L))
+        assertEquals(listOf("第三行"), activeSubtitleCuesAt(cues, 3500L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, 4000L))
+        assertEquals(emptyList<String>(), activeSubtitleCuesAt(cues, -1L))
+    }
+
+    @Test
+    fun blockReasonClearsLoadingLockAndPanelWhileKeepingTopBar() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+        assertTrue(state.locked)
+
+        state.onBlockReasonResolved("此缓存受 DRM 保护，无法播放")
+
+        assertEquals("此缓存受 DRM 保护，无法播放", state.blockReason)
+        assertFalse(state.showLoading)
+        assertFalse(state.locked)
+        assertNull(state.panel)
+        assertFalse(state.showLockButton)
+        assertTrue(state.showTopBar)
+        assertTrue(state.showSystemBars)
+    }
+
+    @Test
+    fun speedOptionsIncludeQuarterSpeedAndFormatConsistently() {
+        assertTrue(0.25f in PLAYBACK_SPEEDS)
+        assertEquals(listOf("2.0x", "1.5x", "1.25x", "1.0x", "0.75x", "0.5x", "0.25x"), PLAYBACK_SPEEDS.map(::formatSpeed))
+    }
+
+    @Test
+    fun openingSubtitleStylePanelKeepsSubtitlesVisibleWhileHidingControlsAndBackDismisses() {
+        val track = SubtitleTrack("zh", "zh", isAi = false, label = "中文", cues = listOf(SubtitleCue(0L, 1000L, "a")))
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(listOf(track))
+
+        state.openPanel(PlaybackPanel.SubtitleStyle)
+        assertEquals(PlaybackPanel.SubtitleStyle, state.panel)
+        assertTrue(state.showSubtitles)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+        assertTrue(state.showSubtitles)
+    }
+
+    @Test
+    fun openingPartsPanelHidesControllerAndBackDismisses() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.openPanel(PlaybackPanel.Parts)
+        assertEquals(PlaybackPanel.Parts, state.panel)
+        assertTrue(state.panelOpen)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertTrue(state.showSystemBars)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+        assertTrue(state.controlsVisible)
+    }
+
+    @Test
+    fun seekPanelRequiresReadyUnlockedErrorFreeStateAndDismissesOnBackOrError() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+
+        assertFalse(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+
+        state.onPlayerReadyChanged(true)
+        assertTrue(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertEquals(PlaybackPanel.Seek, state.panel)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertTrue(state.showSystemBars)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+
+        state.lock()
+        assertFalse(state.canSeek)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+
+        state.unlock()
+        state.openPanel(PlaybackPanel.Seek)
+        assertEquals(PlaybackPanel.Seek, state.panel)
+        state.onPlayerErrorChanged(true)
+        assertFalse(state.canSeek)
+        assertNull(state.panel)
+        state.openPanel(PlaybackPanel.Seek)
+        assertNull(state.panel)
+    }
+
+    @Test
+    fun seekTimeHelpersSanitizeDigitsControlHourVisibilityAndValidateInputs() {
+        assertTrue(shouldShowHourField(0L))
+        assertTrue(shouldShowHourField(-1L))
+        assertFalse(shouldShowHourField(3_599_999L))
+        assertTrue(shouldShowHourField(3_600_000L))
+        assertTrue(shouldShowHourField(7_200_000L))
+
+        assertEquals("12", sanitizeTimeDigits("1a:2b3", 2))
+        assertEquals("123", sanitizeTimeDigits("1234", 3))
+
+        assertEquals(SeekTimeResult.Empty, resolveSeekTarget("", " ", "", showHours = true, durationMs = 0L))
+        assertEquals(SeekTimeResult.Empty, resolveSeekTarget("1", "", "", showHours = false, durationMs = 300_000L))
+
+        assertEquals(
+            SeekTimeResult.Valid(180_000L),
+            resolveSeekTarget("", "3", "", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(605_000L),
+            resolveSeekTarget("2", "10", "5", showHours = false, durationMs = 900_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(3_605_000L),
+            resolveSeekTarget("1", "", "5", showHours = true, durationMs = 7_200_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(300_000L),
+            resolveSeekTarget("", "5", "0", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Valid(3_920_000L),
+            resolveSeekTarget("1", "5", "20", showHours = true, durationMs = 0L),
+        )
+
+        assertEquals(
+            SeekTimeResult.Invalid("请输入有效数字"),
+            resolveSeekTarget("", "1a", "", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("分钟需在 0–59 之间"),
+            resolveSeekTarget("", "60", "0", showHours = false, durationMs = 5_000_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("秒数需在 0–59 之间"),
+            resolveSeekTarget("", "1", "60", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("时间超出范围"),
+            resolveSeekTarget("9999999999999", "0", "0", showHours = true, durationMs = 0L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("不能超过总时长 05:00"),
+            resolveSeekTarget("", "5", "1", showHours = false, durationMs = 300_000L),
+        )
+        assertEquals(
+            SeekTimeResult.Invalid("不能超过总时长 1:00:00"),
+            resolveSeekTarget("1", "0", "1", showHours = true, durationMs = 3_600_000L),
+        )
+    }
+}

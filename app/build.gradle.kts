@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.n0ull140.localbiliplayer"
+    namespace = "app.n0ull140.localbiliplayer"
     compileSdk {
         version =
             release(37) {
@@ -14,7 +14,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.n0ull140.localbiliplayer"
+        applicationId = "app.n0ull140.localbiliplayer"
         minSdk = 31
         targetSdk = 37
         versionCode = 1

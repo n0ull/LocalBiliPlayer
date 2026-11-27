@@ -4,7 +4,7 @@
 
 ## 四个包怎么分工
 
-整个工程只有一个 `:app` 模块，源码都在 `app/src/main/java/com/n0ull140/localbiliplayer/` 下，依赖单向往下走：
+整个工程只有一个 `:app` 模块，源码都在 `app/src/main/java/app/n0ull140/localbiliplayer/` 下，依赖单向往下走：
 
 ```
 ui (Compose 页面与状态)
