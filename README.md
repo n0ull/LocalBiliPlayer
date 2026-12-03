@@ -47,6 +47,8 @@
 ./gradlew connectedDebugAndroidTest   # 在真机或模拟器上跑 Android 框架测试
 ```
 
+Release 签名配置见 [keystore.properties.example](keystore.properties.example)。
+
 仓库本地已启用 `.githooks`（新克隆可执行 `git config core.hookspath .githooks`）：提交 `.kt`/`.kts` 文件前自动运行 `ktlintFormat` 并校验 `ktlintCheck`，推送前执行 `./gradlew check`。
 
 ## 延伸阅读

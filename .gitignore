@@ -18,3 +18,13 @@ local.properties
 
 # OS
 .DS_Store
+
+# 签名密钥与本机签名配置
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
+# Android Studio 手动签名打包输出目录
+app/release/
+app/debug/
