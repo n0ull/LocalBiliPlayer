@@ -47,7 +47,7 @@
 ./gradlew connectedDebugAndroidTest   # 在真机或模拟器上跑 Android 框架测试
 ```
 
-Release 签名配置见 [keystore.properties.example](keystore.properties.example)。
+Release 签名配置见 [keystore.properties.example](keystore.properties.example)；手动发布流程见 [.github/workflows/release.yml](.github/workflows/release.yml)（需在仓库配置 `release` Environment Secrets，仅从 `main` 手动触发，生成含签名 APK 与 `SHA256SUMS.txt` 的 Draft Release）。
 
 仓库本地已启用 `.githooks`（新克隆可执行 `git config core.hookspath .githooks`）：提交 `.kt`/`.kts` 文件前自动运行 `ktlintFormat` 并校验 `ktlintCheck`，推送前执行 `./gradlew check`。
 
