@@ -1138,16 +1138,10 @@ private fun PlaybackWindow(orientation: ScreenOrientation, showBars: Boolean) {
     DisposableEffect(activity, insets) {
         val previousOrientation = activity.requestedOrientation
         val previousBehavior = insets.systemBarsBehavior
-        val lightStatusBar = insets.isAppearanceLightStatusBars
-        val lightNavigationBar = insets.isAppearanceLightNavigationBars
         insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insets.isAppearanceLightStatusBars = false
-        insets.isAppearanceLightNavigationBars = false
         onDispose {
             activity.requestedOrientation = previousOrientation
             insets.systemBarsBehavior = previousBehavior
-            insets.isAppearanceLightStatusBars = lightStatusBar
-            insets.isAppearanceLightNavigationBars = lightNavigationBar
             insets.show(bars)
         }
     }

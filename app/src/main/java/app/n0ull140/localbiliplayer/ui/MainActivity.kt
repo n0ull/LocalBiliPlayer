@@ -1,16 +1,19 @@
 package app.n0ull140.localbiliplayer.ui
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,34 +42,63 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val lightBars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = lightBars, navigationBarStyle = lightBars)
-        window.isNavigationBarContrastEnforced = true
-        // 主页固定竖屏；播放页自行控制方向，退出时恢复
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val repository = CacheRepository(applicationContext)
         val playerSettings = PlayerSettings(applicationContext)
         val progressStore = PlaybackProgressStore(applicationContext)
         val subtitleStyleStore = SubtitleStyleStore(applicationContext)
+        val themeStore = ThemeStore(applicationContext)
+        val systemDarkAtStart =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        applySystemBars(resolveDarkTheme(themeStore.mode.value, systemDarkAtStart))
+        // 主页固定竖屏；播放页自行控制方向，退出时恢复
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         setContent {
-            MaterialTheme {
+            val themeMode by themeStore.mode.collectAsState()
+            val darkTheme = resolveDarkTheme(themeMode, isSystemInDarkTheme())
+            var screen by remember { mutableStateOf<Screen>(Screen.List) }
+            val useDarkSystemBars = shouldUseDarkSystemBars(darkTheme, isPlayer = screen is Screen.Player)
+            DisposableEffect(useDarkSystemBars) {
+                applySystemBars(useDarkSystemBars)
+                onDispose {}
+            }
+            LocalBiliPlayerTheme(darkTheme = darkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AppNav(repository, playerSettings, progressStore, subtitleStyleStore)
+                    AppNav(
+                        screen = screen,
+                        onScreenChange = { screen = it },
+                        repository = repository,
+                        playerSettings = playerSettings,
+                        progressStore = progressStore,
+                        subtitleStyleStore = subtitleStyleStore,
+                        themeStore = themeStore,
+                    )
                 }
             }
         }
+    }
+
+    private fun applySystemBars(useDarkBars: Boolean) {
+        val style = if (useDarkBars) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        window.isNavigationBarContrastEnforced = true
     }
 }
 
 /** 极简导航：只有五个页面，不引入 Navigation 组件。 */
 @Composable
 private fun AppNav(
+    screen: Screen,
+    onScreenChange: (Screen) -> Unit,
     repository: CacheRepository,
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
+    themeStore: ThemeStore,
 ) {
-    var screen by remember { mutableStateOf<Screen>(Screen.List) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val listState = remember(repository, context, scope) {
@@ -77,23 +109,24 @@ private fun AppNav(
             state = listState,
             progressStore = progressStore,
             autoResume = playerSettings.autoResume,
-            onOpenSettings = { screen = Screen.Settings },
-            onOpenVideo = { video, parts -> screen = Screen.Player(video, parts) },
+            onOpenSettings = { onScreenChange(Screen.Settings) },
+            onOpenVideo = { video, parts -> onScreenChange(Screen.Player(video, parts)) },
         )
         Screen.Settings -> SettingsScreen(
             repository = repository,
             playerSettings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
-            onOpenSubtitleStyle = { screen = Screen.SubtitleStyle },
-            onOpenVerify = { screen = Screen.Verify },
-            onBack = { screen = Screen.List },
+            themeStore = themeStore,
+            onOpenSubtitleStyle = { onScreenChange(Screen.SubtitleStyle) },
+            onOpenVerify = { onScreenChange(Screen.Verify) },
+            onBack = { onScreenChange(Screen.List) },
         )
         Screen.SubtitleStyle -> SubtitleStyleScreen(
             subtitleStyleStore = subtitleStyleStore,
-            onBack = { screen = Screen.Settings },
+            onBack = { onScreenChange(Screen.Settings) },
         )
-        Screen.Verify -> VerifyScreen(repository, onBack = { screen = Screen.Settings })
+        Screen.Verify -> VerifyScreen(repository, onBack = { onScreenChange(Screen.Settings) })
         is Screen.Player -> PlayerScreen(
             video = current.video,
             repository = repository,
@@ -101,8 +134,8 @@ private fun AppNav(
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
             parts = current.parts,
-            onSelectPart = { target -> screen = Screen.Player(target, current.parts) },
-            onBack = { screen = Screen.List },
+            onSelectPart = { target -> onScreenChange(Screen.Player(target, current.parts)) },
+            onBack = { onScreenChange(Screen.List) },
         )
     }
 }

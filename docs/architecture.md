@@ -15,7 +15,7 @@ ui (Compose 页面与状态)
 - `model`：放纯数据结构和少量值校验（如 `VideoItem`、`SubtitleTrack`、`SubtitleStyleProfile`）。除了 `VideoItem` 用了 `android.net.Uri`，其余都是纯 Kotlin，不碰 IO 和 UI。
 - `cache`：以 `CacheRepository` 为对外入口，负责 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查和扫描快照（`ScanResultStore`）。
 - `player`：用 `PlayerController` 管住 `ExoPlayer` 实例和倍速、单集循环等播放状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
-- `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由写在 `MainActivity`，页面状态放在 `ListState` 和 `PlayerState`。
+- `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责，页面状态放在 `ListState` 和 `PlayerState`。
 
 ## 视频是怎么播出来的
 

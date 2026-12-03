@@ -56,6 +56,7 @@ fun SettingsScreen(
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
+    themeStore: ThemeStore,
     onOpenSubtitleStyle: () -> Unit,
     onOpenVerify: () -> Unit,
     onBack: () -> Unit,
@@ -64,10 +65,17 @@ fun SettingsScreen(
     var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
     var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
+    val themeMode by themeStore.mode.collectAsState()
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
     var showClearProgressDialog by remember { mutableStateOf(false) }
 
     val items = listOf(
+        SettingItem(
+            title = "深色模式",
+            options = ThemeMode.entries.map { Choice(it.label, it.name) },
+            selectedValue = themeMode.name,
+            onSelect = { themeStore.setMode(parseThemeMode(it)) },
+        ),
         SettingItem(
             title = "默认适应模式",
             options = ResizeMode.entries.map { Choice(it.label, it.name) },
