@@ -29,6 +29,7 @@ ui (Compose 页面与状态)
 - **直接用 Media3 播 fMP4，不集成 ffmpeg**：真机实测过，B 站手机端缓存的 `.m4s` 本身就是标准单轨 fragmented MP4（没有 PC 版开头的 9 字节前缀），`FragmentedMp4Extractor` 原生就能播、能拖动进度。引入 ffmpeg 只会增大 APK 体积并多出中间文件。
 - **SAF 优先，暂缓 Shizuku（2026-11-24 决策）**：Android 12 MIUI 下 `ACTION_OPEN_DOCUMENT_TREE` 配合 `EXTRA_INITIAL_URI` 能拿到重启仍有效的持久授权。`MANAGE_EXTERNAL_STORAGE` 也读不了其他应用的 `Android/data`；而 Shizuku 没有文件系统 API，兜底得自建 `UserService` 再经 `ParcelFileDescriptor` 转发给 Media3，复杂度远超当前收益，因此暂不集成。以后真要支持 Android 13+ 时再补。
 - **保持依赖极简**：App 只有五个页面，不引入 Hilt、Room、Retrofit、Navigation，代码里也不使用 `ViewModel`（靠 `remember` 传参即可，`app/build.gradle.kts` 仍留有一条未清理的 `lifecycle-viewmodel-compose` 依赖）；XML 主题只用 AppCompat。
+- **Release 使用全量 R8 优化。** 启用 `packageScope` 的对照包把 Kotlin 序列子类移出了父类所在的包，导致协程主调度器初始化时抛出 `IllegalAccessError`。
 - **部分核心逻辑避开 `org.json`**：`EntryJsonParser`、`BiliSubtitleParser` 与 `SubtitleStyleStore` 共用 `model/SimpleJsonReader` 做纯 Kotlin JSON 解析，使目录条目与 DRM 判定、字幕解析和样式存储能直接跑纯 JVM 单测；真正依赖 Android 框架的部分（如 `ScanResultStore`、文件持久化集成与中文拼音排序）则放进 `androidTest`。
 - **静态检查暂缓 detekt**：目前 `./gradlew check` 已挂 ktlint 和 Android Lint；detekt 1.23.8 不兼容 Gradle 9，`2.0.0-alpha.6` 存在类型解析 bug，等稳定后再接入。
 
@@ -51,12 +52,6 @@ download/<aid>/c_<cid>/
 ```
 
 ## 已知问题与以后再做
-
-**待修 Bug：Release 包启动崩溃**
-
-- 现象：`:app:assembleRelease` 加测试签名装到 Android 37.2 模拟器后，启动 `MainActivity` 初始化协程主调度器时抛出 `IllegalAccessError`。
-- 原因：R8 映射显示 `SequencesKt___SequencesJvmKt` 被重分包到无名包，而父类 `SequencesKt__SequenceBuilderKt` 仍在 `kotlin.sequences`，导致子类无法访问父类。
-- 进展：在临时测试构建中加入 `-dontrepackage` 后已在同一模拟器验证可以启动（当前仓库未保留该规则）。待复查 [app/build.gradle.kts](../app/build.gradle.kts) 里的 `release.optimization.packageScope` 和 [app/src/main/keepRules/rules.keep](../app/src/main/keepRules/rules.keep)，修复后需用常规 Release 构建实测冷启动、扫描、滚动和播放。
 
 **已知限制**
 
