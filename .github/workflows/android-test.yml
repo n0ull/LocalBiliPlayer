@@ -2,10 +2,8 @@ name: Android device tests
 
 on:
   pull_request:
-    paths-ignore: ['README.md', 'docs/**']
   push:
     branches: [main]
-    paths-ignore: ['README.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -23,17 +21,71 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          fetch-depth: 0
+      - name: Detect non-doc changes
+        id: changes
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def diff_files(base_ref: str, head_ref: str) -> list[str] | None:
+              result = subprocess.run(
+                  ["git", "-c", "core.quotepath=false", "diff", "--no-renames", "-z", "--name-only", base_ref, head_ref],
+                  capture_output=True,
+                  text=False,
+                  check=False,
+              )
+              if result.returncode != 0:
+                  return None
+              return [p.decode("utf-8", errors="surrogateescape") for p in result.stdout.split(b"\x00") if p]
+
+          def is_doc_only(path: str) -> bool:
+              return path == "README.md" or path.startswith("docs/")
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          changed: list[str] | None = None
+          if event_name == "pull_request":
+              changed = diff_files("HEAD^1", "HEAD")
+          elif event_name == "push":
+              before = os.environ.get("EVENT_BEFORE", "").strip()
+              head = os.environ.get("GITHUB_SHA", "").strip() or "HEAD"
+              if before and before != "0" * 40:
+                  changed = diff_files(before, head)
+
+          if event_name == "workflow_dispatch":
+              run_tests = True
+              reason = "manual dispatch"
+          elif changed and all(is_doc_only(path) for path in changed):
+              run_tests = False
+              reason = f"doc-only changes ({len(changed)} files)"
+          else:
+              run_tests = True
+              reason = "non-doc changes or fallback"
+
+          print(f"Android tests enabled={run_tests} ({reason})")
+          output_path = os.environ["GITHUB_OUTPUT"]
+          with Path(output_path).open("a", encoding="utf-8") as fh:
+              fh.write(f"run_tests={'true' if run_tests else 'false'}\n")
+          PY
+      - if: steps.changes.outputs.run_tests == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - if: steps.changes.outputs.run_tests == 'true'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Enable KVM access
+        if: steps.changes.outputs.run_tests == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run Android tests
+        if: steps.changes.outputs.run_tests == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: '31'
@@ -43,6 +95,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
           script: ./gradlew :app:connectedDebugAndroidTest --stacktrace
       - name: Confirm Android tests executed
+        if: steps.changes.outputs.run_tests == 'true'
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -58,7 +111,7 @@ jobs:
               raise SystemExit("The Android instrumentation reports contain no executed tests.")
           PY
       - name: Upload Android test reports
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.changes.outputs.run_tests == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-reports
