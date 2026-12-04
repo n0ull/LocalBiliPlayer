@@ -55,6 +55,7 @@
     <string name="library_part_count">%1$dP</string>
     <string name="library_expand_parts">展开 %1$d 个分 P</string>
     <string name="library_collapse_parts">收起分 P</string>
+    <string name="library_show_matching_parts">仅显示匹配的分 P</string>
     <string name="library_part_fallback_title">第 %1$d P</string>
     <string name="library_part_resume">已看至 %1$s</string>
     <string name="player_play_description">播放</string>

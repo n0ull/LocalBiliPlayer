@@ -24,6 +24,12 @@ internal data class VideoGroup(
     val durationText: String? get() = totalDurationMs.takeIf { it > 0L }?.let(::formatDuration)
     val singlePartBadge: String?
         get() = if (!isMultiPart && primary.pageIndex > 1) primary.partDisplayLabel else null
+
+    fun partsMatchingTitle(query: String): List<VideoItem> {
+        val keyword = query.trim()
+        if (keyword.isEmpty() || title.contains(keyword, ignoreCase = true)) return emptyList()
+        return parts.filter { it.partTitle.contains(keyword, ignoreCase = true) }
+    }
 }
 
 internal fun groupLibraryVideos(videos: List<VideoItem>): List<VideoGroup> =

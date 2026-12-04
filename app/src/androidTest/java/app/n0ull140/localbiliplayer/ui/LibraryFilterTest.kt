@@ -116,4 +116,25 @@ class LibraryFilterTest {
         assertEquals(groups, filterVideoGroups(groups, LibraryFilter.ALL, "  "))
         assertEquals(listOf(g720), filterVideoGroups(groups, filter, "  "))
     }
+
+    @Test
+    fun partTitleSearchReturnsTheMatchingPartsInOrder() {
+        val opening = video.copy(partTitle = "开场")
+        val setup = video.copy(cid = "c_2", pageIndex = 2, partTitle = "Kotlin 配置")
+        val extras = video.copy(cid = "c_3", pageIndex = 3, partTitle = "kotlin 附录")
+        val group = VideoGroup(aid = video.aid, parts = listOf(opening, setup, extras))
+
+        assertEquals(listOf(setup, extras), group.partsMatchingTitle("  KOTLIN  "))
+        assertEquals(emptyList<VideoItem>(), group.partsMatchingTitle("不存在"))
+    }
+
+    @Test
+    fun aGroupTitleHitDoesNotSelectSpecificParts() {
+        val part = video.copy(partTitle = "海边路线")
+        val group = VideoGroup(aid = video.aid, parts = listOf(part))
+
+        assertEquals(emptyList<VideoItem>(), group.partsMatchingTitle("海边"))
+        assertEquals(emptyList<VideoItem>(), group.partsMatchingTitle("  "))
+        assertEquals(listOf(part), group.partsMatchingTitle("路线"))
+    }
 }

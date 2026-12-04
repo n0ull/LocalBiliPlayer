@@ -42,12 +42,14 @@ internal class ListState(
         private set
     var titleSearch by mutableStateOf<TextFieldState?>(null)
         private set
-    private val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
+    val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
     val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
     val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video)) }
     private val orderedGroups by derivedStateOf { sortVideoGroups(groups, sort) }
     val visibleGroups by derivedStateOf { filterVideoGroups(orderedGroups, filter, titleQuery) }
     var expandedAids by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var expandedSearchAids by mutableStateOf<Set<String>>(emptySet())
         private set
     var status by mutableStateOf(
         if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
@@ -58,8 +60,14 @@ internal class ListState(
     private var directoryJob: Job? = null
     private val resultLock = Mutex()
 
-    fun toggleGroupExpanded(aid: String) {
-        expandedAids = if (aid in expandedAids) expandedAids - aid else expandedAids + aid
+    fun toggleGroupExpanded(aid: String, isPartTitleMatch: Boolean) {
+        val expanded = if (isPartTitleMatch) expandedSearchAids else expandedAids
+        val next = if (aid in expanded) expanded - aid else expanded + aid
+        if (isPartTitleMatch) {
+            expandedSearchAids = next
+        } else {
+            expandedAids = next
+        }
     }
 
     fun applyFilter(next: LibraryFilter) {
@@ -78,9 +86,15 @@ internal class ListState(
         if (titleSearch == null) titleSearch = TextFieldState()
     }
 
+    fun onTitleQueryChanged() {
+        expandedSearchAids = emptySet()
+        scrollState.requestScrollToItem(0)
+    }
+
     fun closeSearch() {
         val hadQuery = titleQuery.isNotEmpty()
         titleSearch = null
+        expandedSearchAids = emptySet()
         if (hadQuery) scrollState.requestScrollToItem(0)
     }
 
@@ -95,6 +109,7 @@ internal class ListState(
             directory = savedDirectory
             items = emptyList()
             expandedAids = emptySet()
+            expandedSearchAids = emptySet()
             filter = LibraryFilter.ALL
             sort = LibrarySort.NEWEST_FIRST
             titleSearch = null

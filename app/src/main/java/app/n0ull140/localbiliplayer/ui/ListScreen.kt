@@ -127,7 +127,7 @@ internal fun ListScreen(
     LaunchedEffect(titleSearch) {
         if (titleSearch == null) return@LaunchedEffect
         snapshotFlow { titleSearch.text.toString() }.drop(1).collect {
-            state.scrollState.requestScrollToItem(0)
+            state.onTitleQueryChanged()
         }
     }
     Scaffold(
@@ -242,6 +242,7 @@ private fun LibraryVideos(
     modifier: Modifier = Modifier,
 ) {
     val visibleGroups = state.visibleGroups
+    val titleQuery = state.titleQuery
     Column(modifier.fillMaxSize().imePadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -311,6 +312,12 @@ private fun LibraryVideos(
                     }
                 }
                 visibleGroups.forEachIndexed { index, group ->
+                    val matchedParts = group.partsMatchingTitle(titleQuery)
+                    val isPartTitleMatch = matchedParts.isNotEmpty()
+                    val expandedAids = if (isPartTitleMatch) state.expandedSearchAids else state.expandedAids
+                    val allPartsExpanded = group.isMultiPart && group.aid in expandedAids
+                    val shownParts = if (allPartsExpanded) group.parts else matchedParts
+                    val canToggleParts = group.isMultiPart && matchedParts.size < group.partCount
                     if (index > 0) {
                         item(key = "divider_${group.aid}", contentType = "divider") {
                             HorizontalDivider(
@@ -322,26 +329,30 @@ private fun LibraryVideos(
                     item(key = group.key, contentType = "video_group") {
                         VideoGroupRow(
                             group = group,
-                            expanded = group.aid in state.expandedAids,
+                            allPartsExpanded = allPartsExpanded,
+                            isPartTitleMatch = isPartTitleMatch,
                             onPlay = {
                                 onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts)
                             },
-                            onToggleExpand = { state.toggleGroupExpanded(group.aid) },
+                            onToggleExpand = if (canToggleParts) {
+                                { state.toggleGroupExpanded(group.aid, isPartTitleMatch) }
+                            } else {
+                                null
+                            },
                         )
                     }
-                    if (group.isMultiPart && group.aid in state.expandedAids) {
-                        items(
-                            items = group.parts,
-                            key = { part -> "part_${part.aid}_${part.cid}" },
-                            contentType = { "video_part" },
-                        ) { part ->
-                            val resumeMs = if (autoResume) progressStore.load(part) else null
-                            VideoPartRow(
-                                part = part,
-                                resumePositionMs = resumeMs,
-                                onClick = { onOpenVideo(part, group.parts) },
-                            )
-                        }
+                    items(
+                        items = shownParts,
+                        key = { part -> "part_${part.aid}_${part.cid}" },
+                        contentType = { "video_part" },
+                    ) { part ->
+                        val resumeMs = if (autoResume) progressStore.load(part) else null
+                        VideoPartRow(
+                            part = part,
+                            resumePositionMs = resumeMs,
+                            matchesSearch = part in matchedParts,
+                            onClick = { onOpenVideo(part, group.parts) },
+                        )
                     }
                 }
                 item {
@@ -420,9 +431,10 @@ private fun LibraryEmptyState(status: LibraryStatus, onRefresh: () -> Unit, modi
 @Composable
 private fun VideoGroupRow(
     group: VideoGroup,
-    expanded: Boolean,
+    allPartsExpanded: Boolean,
+    isPartTitleMatch: Boolean,
     onPlay: () -> Unit,
-    onToggleExpand: () -> Unit,
+    onToggleExpand: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier
@@ -449,7 +461,7 @@ private fun VideoGroupRow(
                 overflow = TextOverflow.Ellipsis,
             )
             val singlePartBadge = group.singlePartBadge
-            if (singlePartBadge != null) {
+            if (singlePartBadge != null && !isPartTitleMatch) {
                 Text(
                     singlePartBadge,
                     style = MaterialTheme.typography.bodySmall,
@@ -490,11 +502,11 @@ private fun VideoGroupRow(
                         )
                     }
                 }
-                if (group.isMultiPart) {
-                    val toggleLabel = if (expanded) {
-                        stringResource(R.string.library_collapse_parts)
-                    } else {
-                        stringResource(R.string.library_expand_parts, group.partCount)
+                if (onToggleExpand != null) {
+                    val toggleLabel = when {
+                        !allPartsExpanded -> stringResource(R.string.library_expand_parts, group.partCount)
+                        isPartTitleMatch -> stringResource(R.string.library_show_matching_parts)
+                        else -> stringResource(R.string.library_collapse_parts)
                     }
                     Row(
                         modifier = Modifier
@@ -520,7 +532,7 @@ private fun VideoGroupRow(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .size(20.dp)
-                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                                .graphicsLayer { rotationZ = if (allPartsExpanded) 180f else 0f },
                         )
                     }
                 }
@@ -533,6 +545,7 @@ private fun VideoGroupRow(
 private fun VideoPartRow(
     part: VideoItem,
     resumePositionMs: Long?,
+    matchesSearch: Boolean,
     onClick: () -> Unit,
 ) {
     Column(
@@ -572,6 +585,7 @@ private fun VideoPartRow(
                         stringResource(R.string.library_part_fallback_title, part.pageIndex)
                     },
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (matchesSearch) FontWeight.SemiBold else null,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
