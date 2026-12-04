@@ -21,9 +21,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -31,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.R
 
@@ -45,27 +50,35 @@ internal fun LibrarySearchField(
     val hint = stringResource(label)
     val colors = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge
+    var focused by remember { mutableStateOf(false) }
 
     BasicTextField(
         state = state,
-        modifier = modifier.fillMaxWidth().semantics { contentDescription = hint },
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = hint },
         textStyle = textStyle.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         onKeyboardAction = { dismissKeyboard() },
         decorator = { input ->
+            val outlineWidth = if (focused) 2.dp else 1.dp
+            val outlineColor = if (focused) colors.primary else colors.outline
             Row(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .border(1.dp, colors.outline, MaterialTheme.shapes.extraSmall)
+                    .border(outlineWidth, outlineColor, MaterialTheme.shapes.extraSmall)
                     .padding(start = 12.dp, end = if (isEmpty) 12.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Default.Search, contentDescription = null, tint = colors.onSurfaceVariant)
                 Box(Modifier.weight(1f)) {
-                    if (isEmpty) Text(hint, style = textStyle, color = colors.onSurfaceVariant)
+                    if (isEmpty) {
+                        Text(hint, style = textStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     input()
                 }
                 if (!isEmpty) {

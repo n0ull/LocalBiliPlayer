@@ -439,7 +439,6 @@ private fun VideoGroupRow(
         VideoCover(
             coverUri = group.coverUri,
             durationText = group.durationText,
-            partCount = if (group.isMultiPart) group.partCount else 1,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -472,7 +471,7 @@ private fun VideoGroupRow(
                         Text(
                             group.qualityLabel,
                             modifier = Modifier
-                                .widthIn(max = 68.dp)
+                                .widthIn(max = 96.dp)
                                 .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(5.dp))
                                 .padding(horizontal = 5.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
@@ -598,7 +597,7 @@ private fun VideoPartRow(
 }
 
 @Composable
-private fun VideoCover(coverUri: Uri?, durationText: String?, partCount: Int = 1) {
+private fun VideoCover(coverUri: Uri?, durationText: String?) {
     Box(
         modifier = Modifier
             .width(136.dp)
@@ -614,19 +613,6 @@ private fun VideoCover(coverUri: Uri?, durationText: String?, partCount: Int = 1
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
         )
-        if (partCount > 1) {
-            Text(
-                stringResource(R.string.library_part_count, partCount),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(4.dp)
-                    .background(Color(0xD9000000), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-            )
-        }
         if (durationText != null) {
             Text(
                 durationText,

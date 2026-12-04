@@ -873,9 +873,16 @@ private fun TopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
+            .background(
+                Brush.verticalGradient(
+                    0f to Color(0xCC000000),
+                    0.7f to Color(0xB3000000),
+                    1f to Color.Transparent,
+                ),
+            )
             .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = if (isLandscape) 12.dp else 4.dp, vertical = 4.dp),
+            .padding(horizontal = if (isLandscape) 12.dp else 4.dp)
+            .padding(top = 4.dp, bottom = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
@@ -1013,7 +1020,7 @@ private fun PlaybackSideButton(
             .padding(end = 16.dp)
             .size(SIDE_BUTTON_SIZE)
             .clip(CircleShape)
-            .background(Color(0x66000000))
+            .background(Color(0xB3000000))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
