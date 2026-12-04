@@ -9,6 +9,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,6 +74,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -81,6 +84,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +93,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +131,9 @@ import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import app.n0ull140.localbiliplayer.player.SubtitleStyleState
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.media3.ui.R as Media3UiR
 
@@ -297,12 +305,16 @@ private fun PlayerScreenBody(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val lastRevealTick = remember { intArrayOf(-1) }
+    val screenshotScope = rememberCoroutineScope()
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var savingScreenshot by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 @SuppressLint("InflateParams") // 根视图的尺寸由 AndroidView 提供。
                 val view = LayoutInflater.from(ctx).inflate(R.layout.player_view, null) as PlayerView
+                playerView = view
                 view.apply {
                     requireViewById<Button>(R.id.player_speed).setOnClickListener {
                         state.openPanel(PlaybackPanel.Speed)
@@ -380,6 +392,7 @@ private fun PlayerScreenBody(
             },
             onRelease = { view ->
                 view.player = null
+                if (playerView === view) playerView = null
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -420,6 +433,35 @@ private fun PlayerScreenBody(
                 onBack = exitPlayer,
                 onMenu = { state.openPanel(PlaybackPanel.More) },
                 modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        if (state.showSideControls) {
+            val screenshotOffset = if (state.isLandscape) -(SIDE_BUTTON_SIZE + 8.dp) else 0.dp
+            PlaybackSideButton(
+                icon = ImageVector.vectorResource(R.drawable.ic_player_screenshot),
+                description = stringResource(R.string.player_screenshot),
+                insets = controlsInsets,
+                modifier = Modifier.align(Alignment.CenterEnd).offset(y = screenshotOffset),
+                enabled = !savingScreenshot,
+                onClick = screenshot@{
+                    if (savingScreenshot || !state.showSideControls) return@screenshot
+                    val view = playerView ?: return@screenshot
+                    savingScreenshot = true
+                    // 先提交取帧请求，避免晚到的请求读到下一帧或拖动后的画面。
+                    screenshotScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            val message = if (view.saveVideoScreenshot()) {
+                                R.string.player_screenshot_saved
+                            } else {
+                                R.string.player_screenshot_failed
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        } finally {
+                            savingScreenshot = false
+                        }
+                    }
+                },
             )
         }
 
@@ -943,20 +985,42 @@ private fun ScreenLockButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    PlaybackSideButton(
+        icon = Icons.Default.Lock,
+        description = if (locked) "解锁屏幕" else "锁定屏幕",
+        insets = insets,
+        onClick = onClick,
+        modifier = modifier,
+        tint = if (locked) PLAYER_ACCENT else Color.White,
+    )
+}
+
+private val SIDE_BUTTON_SIZE = 48.dp
+
+@Composable
+private fun PlaybackSideButton(
+    icon: ImageVector,
+    description: String,
+    insets: WindowInsets,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    enabled: Boolean = true,
+) {
     Box(
         modifier = modifier
             .windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal))
             .padding(end = 16.dp)
-            .size(48.dp)
+            .size(SIDE_BUTTON_SIZE)
             .clip(CircleShape)
             .background(Color(0x66000000))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Lock,
-            contentDescription = if (locked) "解锁屏幕" else "锁定屏幕",
-            tint = if (locked) PLAYER_ACCENT else Color.White,
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (enabled) tint else tint.copy(alpha = 0.5f),
             modifier = Modifier.size(22.dp),
         )
     }

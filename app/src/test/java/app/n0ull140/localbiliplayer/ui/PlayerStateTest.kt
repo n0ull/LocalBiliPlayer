@@ -93,6 +93,29 @@ class PlayerStateTest {
     }
 
     @Test
+    fun screenshotFollowsControlVisibilityAndIsHiddenWhileLocked() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+        )
+        state.onPlayerReadyChanged(true)
+        assertTrue(state.showSideControls)
+
+        state.onControlsVisibilityChanged(false)
+        assertFalse(state.showSideControls)
+        state.onControlsVisibilityChanged(true)
+        state.lock()
+        state.onControlsVisibilityChanged(true)
+        assertFalse(state.showSideControls)
+
+        state.unlock()
+        assertTrue(state.showSideControls)
+        state.onConfigurationChanged(landscape = false)
+        assertTrue(state.showSideControls)
+        assertFalse(state.showLockButton)
+    }
+
+    @Test
     fun unlockRestoresControllerAndRevealsControls() {
         val state = PlayerState(
             initialOrientation = ScreenOrientation.Landscape,

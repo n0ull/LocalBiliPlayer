@@ -67,8 +67,8 @@ internal class PlayerState(
     val useController: Boolean get() = !locked && !panelOpen
     val showSystemBars: Boolean get() = !locked && (!isPlayerReady || hasPlaybackError || controlsVisible || panelOpen)
     val showTopBar: Boolean get() = !locked && !panelOpen && (!isPlayerReady || hasPlaybackError || controlsVisible)
-    val showLockButton: Boolean
-        get() = isLandscape && !locked && !panelOpen && controlsVisible && isPlayerReady && !hasPlaybackError
+    val showSideControls: Boolean get() = useController && controlsVisible && isPlayerReady && !hasPlaybackError
+    val showLockButton: Boolean get() = isLandscape && showSideControls
     val showLoading: Boolean get() = !isPlayerReady && !hasPlaybackError
     val showResumeHint: Boolean get() = !locked && !panelOpen && !hasPlaybackError && resumeHintPositionMs != null
     val hasSubtitles: Boolean get() = subtitles.isNotEmpty()
