@@ -2,6 +2,7 @@ package app.n0ull140.localbiliplayer.player
 
 import android.os.Bundle
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -336,6 +337,49 @@ class PlayerControllerTest {
         assertEquals(PlaybackPosition(95_000L, 0L, ended = false), checkpoints.last())
     }
 
+    @Test
+    fun formatAudioTrackLabelFormatsMetadataAndDisambiguatesDuplicatesAndSummary() {
+        assertEquals(
+            "默认音轨",
+            formatAudioTrackLabel(label = null, language = "und", channelCount = Format.NO_VALUE, bitrate = Format.NO_VALUE),
+        )
+        assertEquals(
+            "立体声 · 128 kbps",
+            formatAudioTrackLabel(label = null, language = null, channelCount = 2, bitrate = 128_000),
+        )
+        assertEquals(
+            "原声 · 中文 · 立体声 · 320 kbps",
+            formatAudioTrackLabel(label = " 原声 ", language = "zh-CN", channelCount = 2, bitrate = 320_000),
+        )
+        assertEquals(
+            "中文配音 · 5.1 声道",
+            formatAudioTrackLabel(label = "中文配音", language = "zh", channelCount = 6, bitrate = Format.NO_VALUE),
+        )
+        assertEquals(
+            "日语 · 单声道",
+            formatAudioTrackLabel(label = null, language = "ja", channelCount = 1, bitrate = 0),
+        )
+
+        val disambiguated = disambiguateAudioTrackLabels(
+            listOf(
+                AudioTrackOption(groupIndex = 0, trackIndex = 0, label = "立体声 · 128 kbps", selected = true),
+                AudioTrackOption(groupIndex = 0, trackIndex = 1, label = "立体声 · 128 kbps", selected = false),
+                AudioTrackOption(groupIndex = 1, trackIndex = 0, label = "日语 · 立体声", selected = false),
+            ),
+        )
+        assertEquals(
+            listOf("立体声 · 128 kbps 1", "立体声 · 128 kbps 2", "日语 · 立体声"),
+            disambiguated.map(AudioTrackOption::label),
+        )
+
+        assertFalse(AudioTracksState().showMenu)
+        assertFalse(AudioTracksState(tracks = disambiguated, canSelect = false).showMenu)
+        assertTrue(AudioTracksState(tracks = disambiguated, canSelect = true).showMenu)
+        assertEquals("立体声 · 128 kbps 1", AudioTracksState(tracks = disambiguated, canSelect = true).summary)
+        assertEquals("关闭", AudioTracksState(tracks = disambiguated, isDisabled = true, canSelect = true).summary)
+        assertEquals("默认音轨", AudioTracksState(canSelect = true).summary)
+    }
+
     private class FakePlayer(
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT,
         var repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -387,6 +431,7 @@ class PlayerControllerTest {
                     Unit
                 }
                 "getPlayerError" -> playerError
+                "isCommandAvailable" -> false
                 "seekTo" -> {
                     val oldPos = currentPosition
                     val newPos = (args[0] as Long).coerceAtLeast(0L)

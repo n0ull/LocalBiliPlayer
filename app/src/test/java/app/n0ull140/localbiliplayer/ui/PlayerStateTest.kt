@@ -458,6 +458,28 @@ class PlayerStateTest {
     }
 
     @Test
+    fun openingAudioTrackPanelHidesControllerAndBackDismisses() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        state.openPanel(PlaybackPanel.AudioTrack)
+        assertEquals(PlaybackPanel.AudioTrack, state.panel)
+        assertTrue(state.panelOpen)
+        assertFalse(state.useController)
+        assertFalse(state.showTopBar)
+        assertTrue(state.showSystemBars)
+
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.useController)
+        assertTrue(state.controlsVisible)
+    }
+
+    @Test
     fun openingPartsPanelHidesControllerAndBackDismisses() {
         val state = PlayerState(
             initialOrientation = ScreenOrientation.Landscape,

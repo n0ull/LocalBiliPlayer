@@ -16,6 +16,7 @@ internal enum class PlaybackPanel(val title: String) {
     Resize("画面比例"),
     Subtitle("字幕"),
     SubtitleStyle("字幕样式"),
+    AudioTrack("音轨"),
     Parts("选集"),
     Speed("倍速"),
     Seek("跳转时间"),

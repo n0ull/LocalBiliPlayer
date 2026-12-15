@@ -1,10 +1,14 @@
 package app.n0ull140.localbiliplayer.player
 
 import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,6 +18,7 @@ import app.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
 
 /** 播放进度快照（用于续播落盘）。 */
 data class PlaybackPosition(
@@ -21,6 +26,28 @@ data class PlaybackPosition(
     val durationMs: Long,
     val ended: Boolean,
 )
+
+/** 播放器当前可选的一条音轨。 */
+data class AudioTrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean,
+)
+
+/** 播放器音轨选择状态。 */
+data class AudioTracksState(
+    val tracks: List<AudioTrackOption> = emptyList(),
+    val isDisabled: Boolean = false,
+    val canSelect: Boolean = false,
+) {
+    val showMenu: Boolean get() = canSelect && tracks.isNotEmpty()
+    val summary: String
+        get() = when {
+            isDisabled -> "关闭"
+            else -> tracks.firstOrNull { it.selected }?.label ?: DEFAULT_AUDIO_TRACK_LABEL
+        }
+}
 
 /**
  * 封装 Media3：把分离的 video.m4s + audio.m4s 合并为一个时间线播放，
@@ -56,6 +83,9 @@ class PlayerController internal constructor(
 
     private val _positionDiscontinuityTick = MutableStateFlow(0)
     val positionDiscontinuityTick: StateFlow<Int> = _positionDiscontinuityTick.asStateFlow()
+
+    private val _audioTracks = MutableStateFlow(AudioTracksState())
+    val audioTracks: StateFlow<AudioTracksState> = _audioTracks.asStateFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -94,6 +124,18 @@ class PlayerController internal constructor(
         ) {
             _positionDiscontinuityTick.value++
         }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshAudioTracks()
+        }
+
+        override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
+            refreshAudioTracks()
+        }
+
+        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+            refreshAudioTracks()
+        }
     }
 
     fun play(video: VideoItem, startPositionMs: Long = 0L) {
@@ -108,6 +150,7 @@ class PlayerController internal constructor(
         _isPlaying.value = nextPlayer.isPlaying
         _hasPlayerError.value = nextPlayer.playerError != null
         _player.value = nextPlayer
+        refreshAudioTracks(nextPlayer)
         _positionDiscontinuityTick.value++
     }
 
@@ -172,14 +215,59 @@ class PlayerController internal constructor(
         }
     }
 
+    fun disableAudioTrack() {
+        val current = _player.value ?: return
+        if (!canModifyAudioTracks(current)) return
+        current.trackSelectionParameters = current.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .build()
+        refreshAudioTracks(current)
+    }
+
+    fun selectAudioTrack(option: AudioTrackOption) {
+        val current = _player.value ?: return
+        if (!canModifyAudioTracks(current)) return
+        val group = current.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        val isValidAudioTrack = group.type == C.TRACK_TYPE_AUDIO &&
+            option.trackIndex in 0 until group.length &&
+            group.isTrackSupported(option.trackIndex)
+        if (!isValidAudioTrack) return
+        current.trackSelectionParameters = current.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+            .build()
+        refreshAudioTracks(current)
+    }
+
     fun release() {
         val current = _player.value ?: return
         _player.value = null
         _isPlaying.value = false
         _hasPlayerError.value = false
+        _audioTracks.value = AudioTracksState()
         current.removeListener(playerListener)
         current.release()
     }
+
+    private fun refreshAudioTracks(target: Player? = _player.value) {
+        if (target == null || !target.isCommandAvailable(Player.COMMAND_GET_TRACKS)) {
+            _audioTracks.value = AudioTracksState()
+            return
+        }
+        val canSelect = target.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
+        _audioTracks.value = extractAudioTracksState(
+            tracks = target.currentTracks,
+            parameters = target.trackSelectionParameters,
+            canSelect = canSelect,
+        )
+    }
+
+    private fun canModifyAudioTracks(player: Player): Boolean =
+        player.isCommandAvailable(Player.COMMAND_GET_TRACKS) &&
+            player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
 
     private fun applyParameters(target: Player) {
         val speed = _playbackSpeed.value
@@ -215,3 +303,103 @@ private fun createExoPlayer(context: Context, video: VideoItem, startPositionMs:
         playWhenReady = true
     }
 }
+
+internal fun extractAudioTracksState(
+    tracks: Tracks,
+    parameters: TrackSelectionParameters,
+    canSelect: Boolean,
+): AudioTracksState {
+    val isDisabled = C.TRACK_TYPE_AUDIO in parameters.disabledTrackTypes
+    val hasAudioOverride = parameters.overrides.values.any { it.type == C.TRACK_TYPE_AUDIO }
+    val rawOptions = buildList {
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+            val override = parameters.overrides[group.mediaTrackGroup]
+            for (trackIndex in 0 until group.length) {
+                if (!group.isTrackSupported(trackIndex)) continue
+                val format = group.getTrackFormat(trackIndex)
+                val selected = when {
+                    isDisabled -> false
+                    hasAudioOverride -> override != null && trackIndex in override.trackIndices
+                    else -> group.isTrackSelected(trackIndex)
+                }
+                add(
+                    AudioTrackOption(
+                        groupIndex = groupIndex,
+                        trackIndex = trackIndex,
+                        label = formatAudioTrackLabel(
+                            label = format.label,
+                            language = format.language,
+                            channelCount = format.channelCount,
+                            bitrate = format.bitrate,
+                        ),
+                        selected = selected,
+                    ),
+                )
+            }
+        }
+    }
+    return AudioTracksState(
+        tracks = disambiguateAudioTrackLabels(rawOptions),
+        isDisabled = isDisabled,
+        canSelect = canSelect,
+    )
+}
+
+internal fun formatAudioTrackLabel(
+    label: String?,
+    language: String?,
+    channelCount: Int,
+    bitrate: Int,
+): String {
+    val cleanLabel = label?.trim()?.ifEmpty { null }
+    val languageLabel = resolveAudioLanguageLabel(language)
+    val channelLabel = when {
+        channelCount == 1 -> "单声道"
+        channelCount == 2 -> "立体声"
+        channelCount == 6 -> "5.1 声道"
+        channelCount == 8 -> "7.1 声道"
+        channelCount >= 3 -> "$channelCount 声道"
+        else -> null
+    }
+    val bitrateLabel = if (bitrate > 0) "${(bitrate + 500) / 1000} kbps" else null
+    val parts = buildList {
+        if (cleanLabel != null) add(cleanLabel)
+        if (languageLabel != null && cleanLabel?.contains(languageLabel, ignoreCase = true) != true) {
+            add(languageLabel)
+        }
+        if (channelLabel != null) add(channelLabel)
+        if (bitrateLabel != null) add(bitrateLabel)
+    }
+    return parts.joinToString(" · ").ifEmpty { DEFAULT_AUDIO_TRACK_LABEL }
+}
+
+internal fun disambiguateAudioTrackLabels(options: List<AudioTrackOption>): List<AudioTrackOption> {
+    if (options.size <= 1) return options
+    val totalByLabel = options.groupingBy(AudioTrackOption::label).eachCount()
+    val seenByLabel = mutableMapOf<String, Int>()
+    return options.map { option ->
+        val count = totalByLabel[option.label] ?: 1
+        if (count <= 1) {
+            option
+        } else {
+            val index = (seenByLabel[option.label] ?: 0) + 1
+            seenByLabel[option.label] = index
+            option.copy(label = "${option.label} $index")
+        }
+    }
+}
+
+private fun resolveAudioLanguageLabel(language: String?): String? {
+    val raw = language?.trim()?.ifEmpty { null } ?: return null
+    if (raw.equals(C.LANGUAGE_UNDETERMINED, ignoreCase = true)) return null
+    val tag = raw.replace('_', '-')
+    val locale = Locale.forLanguageTag(tag)
+    val primary = locale.language
+    if (primary.isEmpty()) return raw
+    val display = locale.getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).trim()
+    val sameAsCode = display.equals(primary, ignoreCase = true) || display.equals(tag, ignoreCase = true)
+    return if (display.isEmpty() || sameAsCode) raw else display
+}
+
+private const val DEFAULT_AUDIO_TRACK_LABEL = "默认音轨"
