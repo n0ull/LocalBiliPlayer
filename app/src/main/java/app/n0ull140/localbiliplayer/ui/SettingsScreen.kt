@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import app.n0ull140.localbiliplayer.player.HeadsetButtonAction
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
@@ -115,6 +116,14 @@ fun SettingsScreen(
                 }
             },
             hint = "播放页切换会同步记住",
+        ),
+        SettingItem(
+            title = "耳机线控设置",
+            options = HeadsetButtonAction.entries.map { action ->
+                Choice(action.label, selected = action == playerSettings.headsetButtonAction) {
+                    playerSettings.headsetButtonAction = action
+                }
+            },
         ),
         SettingItem(
             title = "点击已删除视频时",

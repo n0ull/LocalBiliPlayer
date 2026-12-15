@@ -1,0 +1,139 @@
+package app.n0ull140.localbiliplayer.player
+
+import android.view.KeyEvent
+import androidx.media3.common.Player
+
+internal const val DEFAULT_HEADSET_MULTI_TAP_TIMEOUT_MS = 350L
+
+/** 有线单键耳机（KEYCODE_HEADSETHOOK）连击解析后的播放动作。 */
+internal enum class HeadsetAction {
+    TogglePlayPause,
+    Next,
+    Previous,
+}
+
+/**
+ * 解析有线单键耳机（KEYCODE_HEADSETHOOK）的 1/2/3 击手势：
+ * - 单击：播放 / 暂停（播完态从头播放）
+ * - 双击：映射为耳机「下一曲 / 快进」动作
+ * - 三击：映射为耳机「上一曲 / 快退」动作（达上限后立即触发，不再等待超时）
+ *
+ * 其余专用媒体键返回 false，按全局设置由服务层或 Media3 零延迟分发。
+ */
+internal class HeadsetButtonHandler(
+    private val multiTapTimeoutMs: Long = DEFAULT_HEADSET_MULTI_TAP_TIMEOUT_MS,
+    private val scheduleTimeout: (delayMs: Long, action: () -> Unit) -> () -> Unit,
+    private val onAction: (HeadsetAction) -> Unit,
+) {
+    private var tapCount = 0
+    private var cancelPending: (() -> Unit)? = null
+
+    fun onMediaKeyEvent(keyCode: Int, action: Int, repeatCount: Int): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_HEADSETHOOK) return false
+        if (action != KeyEvent.ACTION_DOWN || repeatCount > 0) return true
+
+        cancelPending?.invoke()
+        cancelPending = null
+        tapCount++
+        if (tapCount >= 3) {
+            tapCount = 0
+            onAction(HeadsetAction.Previous)
+            return true
+        }
+        cancelPending = scheduleTimeout(multiTapTimeoutMs) {
+            val resolved = when (tapCount) {
+                1 -> HeadsetAction.TogglePlayPause
+                2 -> HeadsetAction.Next
+                else -> HeadsetAction.Previous
+            }
+            tapCount = 0
+            cancelPending = null
+            onAction(resolved)
+        }
+        return true
+    }
+
+    fun cancel() {
+        cancelPending?.invoke()
+        cancelPending = null
+        tapCount = 0
+    }
+}
+
+/** 判断硬件按键是否属于耳机线控媒体键。 */
+internal fun isHeadsetMediaKey(keyCode: Int): Boolean = when (keyCode) {
+    KeyEvent.KEYCODE_HEADSETHOOK,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_NEXT,
+    KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    KeyEvent.KEYCODE_MEDIA_REWIND,
+    KeyEvent.KEYCODE_MEDIA_STOP,
+    -> true
+    else -> false
+}
+
+/** 按全局耳机线控设置将动作映射到 Media3 Player 命令。 */
+internal fun executeHeadsetAction(
+    player: Player,
+    action: HeadsetAction,
+    buttonAction: HeadsetButtonAction = HeadsetButtonAction.SwitchTrack,
+) {
+    when (action) {
+        HeadsetAction.TogglePlayPause -> {
+            when {
+                player.playbackState == Player.STATE_ENDED -> {
+                    if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)) {
+                        player.seekToDefaultPosition()
+                    } else if (player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+                        player.seekTo(0L)
+                    }
+                    if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+                        player.play()
+                    }
+                }
+                player.playWhenReady -> {
+                    if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+                        player.pause()
+                    }
+                }
+                else -> {
+                    if (player.playbackState == Player.STATE_IDLE &&
+                        player.isCommandAvailable(Player.COMMAND_PREPARE)
+                    ) {
+                        player.prepare()
+                    }
+                    if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+                        player.play()
+                    }
+                }
+            }
+        }
+        HeadsetAction.Next -> when (buttonAction) {
+            HeadsetButtonAction.SwitchTrack -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
+                    player.seekToNext()
+                }
+            }
+            HeadsetButtonAction.SeekIncrement -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
+                    player.seekForward()
+                }
+            }
+        }
+        HeadsetAction.Previous -> when (buttonAction) {
+            HeadsetButtonAction.SwitchTrack -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
+                    player.seekToPrevious()
+                }
+            }
+            HeadsetButtonAction.SeekIncrement -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
+                    player.seekBack()
+                }
+            }
+        }
+    }
+}
