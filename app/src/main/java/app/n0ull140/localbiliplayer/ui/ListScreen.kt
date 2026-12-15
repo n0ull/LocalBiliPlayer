@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +118,7 @@ internal fun ListScreen(
     val showVideoList = canShowLibrary && hasItemsOrCriteria
     var showFilters by remember(showVideoList) { mutableStateOf(false) }
     var showSort by remember(showVideoList) { mutableStateOf(false) }
+    var collectionMenuGroup by remember { mutableStateOf<VideoGroup?>(null) }
     var focusSearchOnOpen by remember(showVideoList) { mutableStateOf(false) }
     var titleInputHasFocus by remember { mutableStateOf(false) }
     var checkingVideo by remember { mutableStateOf(false) }
@@ -137,6 +140,28 @@ internal fun ListScreen(
         uiScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun triggerCollectionIntegration(aid: String) {
+        showSnackbarMessage(resources.getString(R.string.library_collection_fetching))
+        uiScope.launch {
+            val result = state.integrateCollection(aid)
+            val message = when (result) {
+                is CollectionIntegrationResult.Integrated -> resources.getString(
+                    R.string.library_collection_integrated,
+                    result.collection.title,
+                    result.matchedCount,
+                )
+                is CollectionIntegrationResult.RecordedPending -> resources.getString(
+                    R.string.library_collection_recorded_pending,
+                    result.collection.title,
+                    result.matchedCount,
+                )
+                CollectionIntegrationResult.NotInCollection -> resources.getString(R.string.library_collection_not_found)
+                is CollectionIntegrationResult.Failed -> result.message
+            }
+            showSnackbarMessage(message)
         }
     }
 
@@ -270,6 +295,10 @@ internal fun ListScreen(
                     showSort = true
                 },
                 onOpenVideo = ::openVideo,
+                onOpenCollectionMenu = { group ->
+                    finishTitleInput()
+                    collectionMenuGroup = group
+                },
                 modifier = Modifier.padding(
                     start = padding.calculateStartPadding(layoutDirection),
                     top = padding.calculateTopPadding(),
@@ -286,6 +315,69 @@ internal fun ListScreen(
     if (showSort && showVideoList) {
         LibrarySortDialog(state.sort, onSelect = state::applySort, onDismiss = { showSort = false })
     }
+    collectionMenuGroup?.let { targetGroup ->
+        val managedCollectionId = targetGroup.managedCollectionId
+        AlertDialog(
+            onDismissRequest = { collectionMenuGroup = null },
+            title = {
+                Text(
+                    targetGroup.title.ifBlank { stringResource(R.string.library_untitled_video) },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val fetchLabel = if (managedCollectionId != null) {
+                        R.string.library_collection_menu_refresh
+                    } else {
+                        R.string.library_collection_menu_integrate
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !state.integratingCollection) {
+                                collectionMenuGroup = null
+                                triggerCollectionIntegration(targetGroup.aid)
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(fetchLabel), style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (managedCollectionId != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val title = targetGroup.collection?.title
+                                        ?: state.collections.firstOrNull { it.id == managedCollectionId }?.title
+                                        ?: targetGroup.title
+                                    collectionMenuGroup = null
+                                    state.removeCollection(managedCollectionId)
+                                    showSnackbarMessage(resources.getString(R.string.library_collection_dissolved, title))
+                                }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.library_collection_menu_dissolve),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { collectionMenuGroup = null }) {
+                    Text(stringResource(R.string.library_sort_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -295,6 +387,7 @@ private fun LibraryVideos(
     autoResume: Boolean,
     onOpenSort: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>, Boolean) -> Unit,
+    onOpenCollectionMenu: (VideoGroup) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visibleGroups = state.visibleGroups
@@ -369,13 +462,18 @@ private fun LibraryVideos(
                 }
                 visibleGroups.forEachIndexed { index, group ->
                     val matchedParts = group.partsMatchingTitle(titleQuery)
+                    val matchedKeys = matchedParts.mapTo(HashSet()) { "${it.aid}_${it.cid}" }
                     val isPartTitleMatch = matchedParts.isNotEmpty()
-                    val expandedAids = if (isPartTitleMatch) state.expandedSearchAids else state.expandedAids
-                    val allPartsExpanded = group.isMultiPart && group.aid in expandedAids
-                    val shownParts = if (allPartsExpanded) group.parts else matchedParts
+                    val expandedKeys = if (isPartTitleMatch) state.expandedSearchKeys else state.expandedKeys
+                    val allPartsExpanded = group.isMultiPart && group.key in expandedKeys
+                    val shownEntries = if (allPartsExpanded) {
+                        group.entries
+                    } else {
+                        group.entries.filter { "${it.video.aid}_${it.video.cid}" in matchedKeys }
+                    }
                     val canToggleParts = group.isMultiPart && matchedParts.size < group.partCount
                     if (index > 0) {
-                        item(key = "divider_${group.aid}", contentType = "divider") {
+                        item(key = "divider_${group.key}", contentType = "divider") {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
@@ -390,24 +488,26 @@ private fun LibraryVideos(
                             onPlay = {
                                 onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts, true)
                             },
+                            onLongClick = { onOpenCollectionMenu(group) },
                             onToggleExpand = if (canToggleParts) {
-                                { state.toggleGroupExpanded(group.aid, isPartTitleMatch) }
+                                { state.toggleGroupExpanded(group.key, isPartTitleMatch) }
                             } else {
                                 null
                             },
                         )
                     }
                     items(
-                        items = shownParts,
-                        key = { part -> "part_${part.aid}_${part.cid}" },
+                        items = shownEntries,
+                        key = { entry -> "part_${group.key}_${entry.video.aid}_${entry.video.cid}" },
                         contentType = { "video_part" },
-                    ) { part ->
-                        val resumeMs = if (autoResume) progressStore.load(part) else null
+                    ) { entry ->
+                        val resumeMs = if (autoResume) progressStore.load(entry.video) else null
                         VideoPartRow(
-                            part = part,
+                            entry = entry,
+                            isCollection = group.isCollection,
                             resumePositionMs = resumeMs,
-                            matchesSearch = part in matchedParts,
-                            onClick = { onOpenVideo(part, group.parts, false) },
+                            matchesSearch = "${entry.video.aid}_${entry.video.cid}" in matchedKeys,
+                            onClick = { onOpenVideo(entry.video, group.parts, false) },
                         )
                     }
                 }
@@ -490,15 +590,17 @@ private fun VideoGroupRow(
     allPartsExpanded: Boolean,
     isPartTitleMatch: Boolean,
     onPlay: () -> Unit,
+    onLongClick: () -> Unit,
     onToggleExpand: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(
+            .combinedClickable(
                 onClickLabel = stringResource(R.string.library_play_video),
                 role = Role.Button,
                 onClick = onPlay,
+                onLongClick = onLongClick,
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -507,6 +609,7 @@ private fun VideoGroupRow(
         VideoCover(
             coverUri = group.coverUri,
             durationText = group.durationText,
+            isCollection = group.isCollection,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -560,9 +663,22 @@ private fun VideoGroupRow(
                 }
                 if (onToggleExpand != null) {
                     val toggleLabel = when {
+                        !allPartsExpanded && group.isCollection ->
+                            stringResource(R.string.library_expand_collection, group.partCount)
                         !allPartsExpanded -> stringResource(R.string.library_expand_parts, group.partCount)
                         isPartTitleMatch -> stringResource(R.string.library_show_matching_parts)
+                        group.isCollection -> stringResource(R.string.library_collapse_collection)
                         else -> stringResource(R.string.library_collapse_parts)
+                    }
+                    val toggleColor = if (group.isCollection) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    val countText = if (group.isCollection) {
+                        stringResource(R.string.library_collection_count, group.partCount)
+                    } else {
+                        stringResource(R.string.library_part_count, group.partCount)
                     }
                     Row(
                         modifier = Modifier
@@ -578,14 +694,14 @@ private fun VideoGroupRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            stringResource(R.string.library_part_count, group.partCount),
+                            countText,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = toggleColor,
                         )
                         Icon(
                             Icons.Default.ArrowDropDown,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = toggleColor,
                             modifier = Modifier
                                 .size(20.dp)
                                 .graphicsLayer { rotationZ = if (allPartsExpanded) 180f else 0f },
@@ -599,11 +715,23 @@ private fun VideoGroupRow(
 
 @Composable
 private fun VideoPartRow(
-    part: VideoItem,
+    entry: GroupVideoEntry,
+    isCollection: Boolean,
     resumePositionMs: Long?,
     matchesSearch: Boolean,
     onClick: () -> Unit,
 ) {
+    val part = entry.video
+    val badgeBg = if (isCollection) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val badgeFg = if (isCollection) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -627,17 +755,17 @@ private fun VideoPartRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "P${part.pageIndex}",
+                entry.badge,
                 modifier = Modifier
-                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(4.dp))
+                    .background(badgeBg, RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = badgeFg,
                 maxLines = 1,
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    part.partTitle.trim().ifEmpty {
+                    entry.displayTitle.ifEmpty {
                         stringResource(R.string.library_part_fallback_title, part.pageIndex)
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -667,7 +795,7 @@ private fun VideoPartRow(
 }
 
 @Composable
-private fun VideoCover(coverUri: Uri?, durationText: String?) {
+private fun VideoCover(coverUri: Uri?, durationText: String?, isCollection: Boolean) {
     Box(
         modifier = Modifier
             .width(136.dp)
@@ -683,6 +811,19 @@ private fun VideoCover(coverUri: Uri?, durationText: String?) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.matchParentSize(),
         )
+        if (isCollection) {
+            Text(
+                stringResource(R.string.library_collection_badge),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        }
         if (durationText != null) {
             Text(
                 durationText,

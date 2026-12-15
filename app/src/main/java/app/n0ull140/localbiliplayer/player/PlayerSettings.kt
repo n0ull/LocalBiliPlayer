@@ -36,10 +36,18 @@ enum class PlaybackMode(
 ) {
     StopAfterCurrent("播完暂停", PlaybackScope.Single, loops = false),
     RepeatOne("单集循环", PlaybackScope.Single, loops = true),
-    SequentialParts("分 P 连播", PlaybackScope.Parts, loops = false),
-    LoopParts("分 P 循环", PlaybackScope.Parts, loops = true),
+    SequentialParts("分 P / 合集连播", PlaybackScope.Parts, loops = false),
+    LoopParts("分 P / 合集循环", PlaybackScope.Parts, loops = true),
     SequentialList("列表连播", PlaybackScope.List, loops = false),
     LoopList("列表循环", PlaybackScope.List, loops = true),
+    ;
+
+    /** 在播放页按当前视频所属组类型（合集 vs 多 P）展示语境化文案。 */
+    fun displayLabel(isCollection: Boolean): String = when (this) {
+        SequentialParts -> if (isCollection) "合集连播" else "分 P 连播"
+        LoopParts -> if (isCollection) "合集循环" else "分 P 循环"
+        else -> label
+    }
 }
 
 /** 耳机上下曲按键（含蓝牙上下曲与有线耳机双击/三击）的全局功能映射。 */

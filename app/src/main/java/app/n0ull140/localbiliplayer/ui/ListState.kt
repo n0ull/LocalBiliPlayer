@@ -10,8 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
+import app.n0ull140.localbiliplayer.cache.CollectionSyncResult
 import app.n0ull140.localbiliplayer.cache.ScanResult
-import app.n0ull140.localbiliplayer.cache.ScanResultStore
+import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +25,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 internal enum class LibraryStatus { NEEDS_DIRECTORY, LOADING_RESULTS, NEEDS_SCAN, SCANNING, READY, SCAN_FAILED }
 
@@ -43,6 +43,22 @@ internal sealed interface VideoOpenCheckResult {
     ) : VideoOpenCheckResult
 }
 
+internal sealed interface CollectionIntegrationResult {
+    data class Integrated(
+        val collection: VideoCollection,
+        val matchedCount: Int,
+    ) : CollectionIntegrationResult
+
+    data class RecordedPending(
+        val collection: VideoCollection,
+        val matchedCount: Int,
+    ) : CollectionIntegrationResult
+
+    data object NotInCollection : CollectionIntegrationResult
+
+    data class Failed(val message: String) : CollectionIntegrationResult
+}
+
 internal data class VideoListItem(val video: VideoItem) {
     val key = "${video.aid}_${video.cid}"
     val durationText = if (video.durationMs > 0) formatDuration(video.durationMs) else null
@@ -55,24 +71,37 @@ internal class ListState internal constructor(
     private val saveVideos: (Uri, List<VideoItem>) -> Unit,
     private val scanDirectory: suspend (Uri) -> ScanResult,
     private val checkPlayability: suspend (VideoItem) -> CachePlayability,
+    private val loadSavedCollections: () -> List<VideoCollection> = { emptyList() },
+    private val integrateCollectionForAid: suspend (String) -> CollectionSyncResult = {
+        CollectionSyncResult.NotInCollection
+    },
+    private val removeSavedCollection: (String) -> List<VideoCollection> = { emptyList() },
+    private val clearSavedCollections: () -> List<VideoCollection> = { emptyList() },
     private val scope: CoroutineScope,
 ) {
     constructor(
         repository: CacheRepository,
-        store: ScanResultStore,
         scope: CoroutineScope,
     ) : this(
         savedTreeUri = repository::savedTreeUri,
         hasReadAccess = repository::hasReadAccess,
-        loadSavedVideos = store::load,
-        saveVideos = store::save,
+        loadSavedVideos = repository::loadSavedVideos,
+        saveVideos = repository::saveVideos,
         scanDirectory = repository::scan,
         checkPlayability = repository::checkPlayability,
+        loadSavedCollections = repository::loadCollections,
+        integrateCollectionForAid = repository::integrateCollectionFor,
+        removeSavedCollection = repository::removeCollection,
+        clearSavedCollections = repository::clearCollections,
         scope = scope,
     )
 
     val scrollState = LazyListState()
     var items by mutableStateOf<List<VideoListItem>>(emptyList())
+        private set
+    var collections by mutableStateOf<List<VideoCollection>>(emptyList())
+        private set
+    var integratingCollection by mutableStateOf(false)
         private set
     var filter by mutableStateOf(LibraryFilter.ALL)
         private set
@@ -82,12 +111,12 @@ internal class ListState internal constructor(
         private set
     val titleQuery by derivedStateOf(structuralEqualityPolicy()) { titleSearch?.text?.toString().orEmpty() }
     val hasSearchQuery: Boolean get() = titleQuery.isNotBlank()
-    val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video)) }
+    val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video), collections) }
     private val orderedGroups by derivedStateOf { sortVideoGroups(groups, sort) }
     val visibleGroups by derivedStateOf { filterVideoGroups(orderedGroups, filter, titleQuery) }
-    var expandedAids by mutableStateOf<Set<String>>(emptySet())
+    var expandedKeys by mutableStateOf<Set<String>>(emptySet())
         private set
-    var expandedSearchAids by mutableStateOf<Set<String>>(emptySet())
+    var expandedSearchKeys by mutableStateOf<Set<String>>(emptySet())
         private set
     var status by mutableStateOf(
         if (savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
@@ -98,16 +127,17 @@ internal class ListState internal constructor(
 
     private var directory: Uri? = null
     private var directoryJob: Job? = null
+    private var collectionJob: Job? = null
     private var nextRefreshNoticeId = 0
     private val resultLock = Mutex()
 
-    fun toggleGroupExpanded(aid: String, isPartTitleMatch: Boolean) {
-        val expanded = if (isPartTitleMatch) expandedSearchAids else expandedAids
-        val next = if (aid in expanded) expanded - aid else expanded + aid
+    fun toggleGroupExpanded(groupKey: String, isPartTitleMatch: Boolean) {
+        val expanded = if (isPartTitleMatch) expandedSearchKeys else expandedKeys
+        val next = if (groupKey in expanded) expanded - groupKey else expanded + groupKey
         if (isPartTitleMatch) {
-            expandedSearchAids = next
+            expandedSearchKeys = next
         } else {
-            expandedAids = next
+            expandedKeys = next
         }
     }
 
@@ -128,14 +158,14 @@ internal class ListState internal constructor(
     }
 
     fun onTitleQueryChanged() {
-        expandedSearchAids = emptySet()
+        expandedSearchKeys = emptySet()
         scrollState.requestScrollToItem(0)
     }
 
     fun closeSearch() {
         val hadQuery = titleQuery.isNotEmpty()
         titleSearch = null
-        expandedSearchAids = emptySet()
+        expandedSearchKeys = emptySet()
         if (hadQuery) scrollState.requestScrollToItem(0)
     }
 
@@ -149,8 +179,8 @@ internal class ListState internal constructor(
         if (directoryChanged) {
             directory = savedDirectory
             items = emptyList()
-            expandedAids = emptySet()
-            expandedSearchAids = emptySet()
+            expandedKeys = emptySet()
+            expandedSearchKeys = emptySet()
             filter = LibraryFilter.ALL
             sort = LibrarySort.NEWEST_FIRST
             titleSearch = null
@@ -171,7 +201,9 @@ internal class ListState internal constructor(
                     return@withLock
                 }
 
+                val savedCollections = withContext(Dispatchers.IO) { loadSavedCollections() }
                 val savedItems = withContext(Dispatchers.IO) { loadSavedVideos(savedDirectory)?.map(::VideoListItem) }
+                collections = savedCollections
                 items = savedItems.orEmpty()
                 status = if (savedItems == null) LibraryStatus.NEEDS_SCAN else LibraryStatus.READY
             }
@@ -194,11 +226,7 @@ internal class ListState internal constructor(
                         }
                         items = sorted
                         withContext(Dispatchers.IO) {
-                            try {
-                                saveVideos(savedDirectory, sorted.map { it.video })
-                            } catch (_: IOException) {
-                                // 保存失败时，本次扫描结果仍可用于浏览和播放。
-                            }
+                            saveVideos(savedDirectory, sorted.map { it.video })
                         }
                         status = LibraryStatus.READY
                         refreshCompletedNotice = RefreshCompletedNotice(
@@ -216,6 +244,50 @@ internal class ListState internal constructor(
         }
     }
 
+    suspend fun integrateCollection(aid: String): CollectionIntegrationResult {
+        if (integratingCollection) {
+            return CollectionIntegrationResult.Failed("正在查询合集，请稍候")
+        }
+        integratingCollection = true
+        return try {
+            when (val result = integrateCollectionForAid(aid)) {
+                is CollectionSyncResult.Updated -> {
+                    collections = result.collections
+                    val localAids = items.mapTo(HashSet()) { it.video.aid }
+                    val matchedCount = result.collection.orderedAids.count { it in localAids }
+                    if (matchedCount >= MIN_COLLECTION_LOCAL_HITS) {
+                        expandedKeys = expandedKeys + "col_${result.collection.id}"
+                        CollectionIntegrationResult.Integrated(result.collection, matchedCount)
+                    } else {
+                        CollectionIntegrationResult.RecordedPending(result.collection, matchedCount)
+                    }
+                }
+                CollectionSyncResult.NotInCollection -> CollectionIntegrationResult.NotInCollection
+                is CollectionSyncResult.Failed -> CollectionIntegrationResult.Failed(result.message)
+            }
+        } finally {
+            integratingCollection = false
+        }
+    }
+
+    fun removeCollection(collectionId: String) {
+        collectionJob = scope.launch {
+            val updated = withContext(Dispatchers.IO) { removeSavedCollection(collectionId) }
+            collections = updated
+            val key = "col_$collectionId"
+            expandedKeys = expandedKeys - key
+            expandedSearchKeys = expandedSearchKeys - key
+        }
+    }
+
+    fun clearCollections() {
+        collectionJob = scope.launch {
+            collections = withContext(Dispatchers.IO) { clearSavedCollections() }
+            expandedKeys = expandedKeys.filterNotTo(HashSet()) { it.startsWith("col_") }
+            expandedSearchKeys = expandedSearchKeys.filterNotTo(HashSet()) { it.startsWith("col_") }
+        }
+    }
+
     fun consumeRefreshCompletedNotice(id: Int) {
         if (refreshCompletedNotice?.id == id) {
             refreshCompletedNotice = null
@@ -226,8 +298,15 @@ internal class ListState internal constructor(
         directoryJob?.join()
     }
 
-    fun partsFor(aid: String): List<VideoItem> =
-        groups.firstOrNull { it.aid == aid }?.parts.orEmpty()
+    internal suspend fun awaitCollectionJob() {
+        collectionJob?.join()
+    }
+
+    fun groupFor(video: VideoItem): VideoGroup? =
+        groups.firstOrNull { group -> group.parts.any { it.aid == video.aid && it.cid == video.cid } }
+
+    fun groupItemsFor(video: VideoItem): List<VideoItem> =
+        groupFor(video)?.parts.orEmpty()
 
     fun buildPlaybackQueueSnapshot(): List<VideoItem> =
         flattenPlaybackQueue(visibleGroups, filter, titleQuery)
@@ -263,20 +342,11 @@ internal class ListState internal constructor(
             )
             if (nextItems.size == items.size) return@withLock
             items = nextItems
-            val partCountsByAid = nextItems.groupingBy { it.video.aid }.eachCount()
-            val collapsedAids = videos
-                .mapTo(HashSet(), VideoItem::aid)
-                .filterTo(HashSet()) { (partCountsByAid[it] ?: 0) <= 1 }
-            if (collapsedAids.isNotEmpty()) {
-                expandedAids = expandedAids - collapsedAids
-                expandedSearchAids = expandedSearchAids - collapsedAids
-            }
+            val activeKeys = groups.filter(VideoGroup::isMultiPart).mapTo(HashSet(), VideoGroup::key)
+            expandedKeys = expandedKeys.intersect(activeKeys)
+            expandedSearchKeys = expandedSearchKeys.intersect(activeKeys)
             withContext(Dispatchers.IO) {
-                try {
-                    saveVideos(savedDirectory, nextItems.map(VideoListItem::video))
-                } catch (_: IOException) {
-                    // 保存失败时，内存中的列表仍保持已移除状态。
-                }
+                saveVideos(savedDirectory, nextItems.map(VideoListItem::video))
             }
         }
     }

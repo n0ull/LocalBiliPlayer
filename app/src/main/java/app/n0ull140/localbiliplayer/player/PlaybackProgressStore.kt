@@ -66,18 +66,27 @@ class PlaybackProgressStore internal constructor(
 
     fun lastPlayedCid(aid: String): String? = readLastCid(aid)
 
-    fun save(video: VideoItem, positionMs: Long, durationMs: Long, ended: Boolean = false) {
+    fun lastPlayedInCollection(collectionId: String): String? = readLastCid(collectionLastKey(collectionId))
+
+    fun save(
+        video: VideoItem,
+        positionMs: Long,
+        durationMs: Long,
+        ended: Boolean = false,
+        collectionId: String? = null,
+    ) {
         saveForPart(
             aid = video.aid,
             cid = video.cid,
             positionMs = positionMs,
             durationMs = effectiveDurationMs(durationMs, video.durationMs),
             ended = ended,
+            collectionId = collectionId,
         )
     }
 
-    fun clear(video: VideoItem) {
-        clearPart(video.aid, video.cid)
+    fun clear(video: VideoItem, collectionId: String? = null) {
+        clearPart(video.aid, video.cid, collectionId = collectionId)
     }
 
     fun clearAll() {
@@ -98,22 +107,41 @@ class PlaybackProgressStore internal constructor(
         positionMs: Long,
         durationMs: Long,
         ended: Boolean = false,
+        collectionId: String? = null,
     ) {
         val resolved = resolveSavedPositionMs(positionMs, durationMs, ended)
-        writeRaw(progressKey(aid, cid), resolved)
+        val videoKey = progressKey(aid, cid)
+        writeRaw(videoKey, resolved)
         if (resolved != null) {
             writeLastCid(aid, cid)
         } else if (readLastCid(aid) == cid) {
             writeLastCid(aid, null)
         }
+        if (collectionId != null) {
+            val colKey = collectionLastKey(collectionId)
+            if (resolved != null) {
+                writeLastCid(colKey, videoKey)
+            } else if (readLastCid(colKey) == videoKey) {
+                writeLastCid(colKey, null)
+            }
+        }
     }
 
-    internal fun clearPart(aid: String, cid: String) {
-        writeRaw(progressKey(aid, cid), null)
+    internal fun clearPart(aid: String, cid: String, collectionId: String? = null) {
+        val videoKey = progressKey(aid, cid)
+        writeRaw(videoKey, null)
         if (readLastCid(aid) == cid) {
             writeLastCid(aid, null)
         }
+        if (collectionId != null) {
+            val colKey = collectionLastKey(collectionId)
+            if (readLastCid(colKey) == videoKey) {
+                writeLastCid(colKey, null)
+            }
+        }
     }
+
+    private fun collectionLastKey(collectionId: String): String = "col_$collectionId"
 
     private companion object {
         const val PREFS_NAME = "playback_progress"

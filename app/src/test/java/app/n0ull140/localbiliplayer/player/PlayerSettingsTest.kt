@@ -68,6 +68,12 @@ class PlayerSettingsTest {
         assertEquals(PlaybackScope.List, PlaybackMode.LoopList.scope)
         assertTrue(PlaybackMode.LoopList.loops)
 
+        assertEquals("分 P 连播", PlaybackMode.SequentialParts.displayLabel(isCollection = false))
+        assertEquals("合集连播", PlaybackMode.SequentialParts.displayLabel(isCollection = true))
+        assertEquals("分 P 循环", PlaybackMode.LoopParts.displayLabel(isCollection = false))
+        assertEquals("合集循环", PlaybackMode.LoopParts.displayLabel(isCollection = true))
+        assertEquals("列表连播", PlaybackMode.SequentialList.displayLabel(isCollection = true))
+
         HeadsetButtonAction.entries.forEach { action ->
             assertEquals(action, parseSettingEnum(action.name, HeadsetButtonAction.SwitchTrack))
         }

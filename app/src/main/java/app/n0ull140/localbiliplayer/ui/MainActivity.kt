@@ -23,9 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import app.n0ull140.localbiliplayer.cache.CacheRepository
-import app.n0ull140.localbiliplayer.cache.ScanResultStore
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
@@ -116,9 +114,8 @@ private fun AppNav(
     themeStore: ThemeStore,
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val listState = remember(repository, context, scope) {
-        ListState(repository, ScanResultStore(context), scope)
+    val listState = remember(repository, scope) {
+        ListState(repository, scope)
     }
     when (val current = screen) {
         Screen.List -> ListScreen(
@@ -141,6 +138,9 @@ private fun AppNav(
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
             themeStore = themeStore,
+            collections = listState.collections,
+            onRemoveCollection = listState::removeCollection,
+            onClearCollections = listState::clearCollections,
             onOpenSubtitleStyle = { onScreenChange(Screen.SubtitleStyle) },
             onOpenVerify = { onScreenChange(Screen.Verify) },
             onBack = { onScreenChange(Screen.List) },
@@ -157,7 +157,8 @@ private fun AppNav(
             settings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
-            partsForAid = listState::partsFor,
+            groupForVideo = listState::groupFor,
+            onIntegrateCollection = listState::integrateCollection,
             onMissingVideoRemoved = listState::removeVideo,
             onBack = { onScreenChange(Screen.List) },
         )

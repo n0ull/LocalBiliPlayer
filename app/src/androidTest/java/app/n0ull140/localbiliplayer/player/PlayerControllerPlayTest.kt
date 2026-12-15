@@ -62,7 +62,7 @@ class PlayerControllerPlayTest {
                     .proxy
             },
             setPauseAtEnd = { _, enabled -> pauseAtEndHistory += enabled },
-            partsForAid = { aid -> fullQueue.filter { it.aid == aid } },
+            groupItemsFor = { video -> fullQueue.filter { it.aid == video.aid } },
             onProgressCheckpoint = { item, pos -> checkpoints += videoMediaId(item) to pos },
         )
         controller.setPlaybackSpeed(1.5f)
@@ -129,6 +129,48 @@ class PlayerControllerPlayTest {
 
         controller.release()
         assertTrue(stub.released)
+    }
+
+    @Test
+    fun refreshGroupQueueExpandsToCollectionWithoutReloadWhenIntegratedMidPlayback() = runBlocking {
+        val a1 = video(aid = "a_1", cid = "c_1", pageIndex = 1)
+        val a2 = video(aid = "a_2", cid = "c_2", pageIndex = 1)
+        val a3 = video(aid = "a_3", cid = "c_3", pageIndex = 1)
+        val fullQueue = listOf(a1, a2, a3)
+        var integrated = false
+        val pauseAtEndHistory = mutableListOf<Boolean>()
+        val commands = Player.Commands.Builder()
+            .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .build()
+        val stub = StubPlayer(tag = "col", events = mutableListOf(), availableCommands = commands)
+        val controller = PlayerController(
+            connectPlayer = { stub.proxy },
+            setPauseAtEnd = { _, enabled -> pauseAtEndHistory += enabled },
+            initialPlaybackMode = PlaybackMode.SequentialParts,
+            groupItemsFor = { current ->
+                if (integrated && (current.aid == "a_1" || current.aid == "a_2")) {
+                    listOf(a1, a2)
+                } else {
+                    listOf(current)
+                }
+            },
+        )
+
+        // 整合前 a_1 属于单集：保留完整列表并开启片尾暂停
+        controller.play(a1, queue = fullQueue)
+        assertEquals(listOf("a_1_c_1", "a_2_c_2", "a_3_c_3"), stub.mediaItems.map(MediaItem::mediaId))
+        assertTrue(pauseAtEndHistory.last())
+        val setCallsBefore = stub.setMediaItemsCalls
+
+        // 播放页内整合合集后刷新队列：无缝收拢为合集队列 [a_1, a_2] 并关闭片尾暂停，不触发重载
+        integrated = true
+        controller.refreshGroupQueue()
+        assertEquals(setCallsBefore, stub.setMediaItemsCalls)
+        assertEquals(listOf("a_1_c_1", "a_2_c_2"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
+        assertFalse(pauseAtEndHistory.last())
+
+        controller.release()
     }
 
     @Test
