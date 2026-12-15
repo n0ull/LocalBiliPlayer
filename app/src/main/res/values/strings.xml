@@ -48,6 +48,8 @@
     <string name="library_scan_failed">扫描失败</string>
     <string name="library_scan_failed_hint">请检查设置中的缓存目录，或重试扫描。</string>
     <string name="library_cached_results">扫描失败，当前显示上次的结果。</string>
+    <string name="library_refresh_completed">缓存已更新</string>
+    <string name="library_refresh_completed_count">缓存已更新，共 %1$d 个视频</string>
     <string name="library_rescan">重新扫描</string>
     <string name="library_retry">重试</string>
     <string name="library_play_video">播放视频</string>

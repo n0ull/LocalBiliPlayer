@@ -106,7 +106,7 @@ internal fun ListScreen(
     LaunchedEffect(state) { state.showSavedDirectory() }
 
     val resources = LocalResources.current
-    val openScope = rememberCoroutineScope()
+    val uiScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val hasFilter = state.filter.isActive
     val canShowLibrary = state.status != LibraryStatus.NEEDS_DIRECTORY
@@ -133,11 +133,18 @@ internal fun ListScreen(
         state.closeSearch()
     }
 
+    fun showSnackbarMessage(message: String) {
+        uiScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     fun openVideo(video: VideoItem, parts: List<VideoItem>, fromGroupRow: Boolean) {
         finishTitleInput()
         if (checkingVideo) return
         checkingVideo = true
-        openScope.launch {
+        uiScope.launch {
             val result = try {
                 state.checkBeforeOpen(video, parts, fromGroupRow, missingVideoAction)
             } finally {
@@ -154,11 +161,23 @@ internal fun ListScreen(
                         )
                         else -> resources.getString(R.string.library_video_deleted_removed)
                     }
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(message)
+                    showSnackbarMessage(message)
                 }
             }
         }
+    }
+
+    val refreshCompletedNotice = state.refreshCompletedNotice
+    LaunchedEffect(refreshCompletedNotice) {
+        if (refreshCompletedNotice == null) return@LaunchedEffect
+        state.consumeRefreshCompletedNotice(refreshCompletedNotice.id)
+        val message = if (refreshCompletedNotice.videoCount > 0) {
+            resources.getString(R.string.library_refresh_completed_count, refreshCompletedNotice.videoCount)
+        } else {
+            resources.getString(R.string.library_refresh_completed)
+        }
+        // 在独立协程展示 Snackbar，避免消费 notice 触发重组后取消当前 LaunchedEffect。
+        showSnackbarMessage(message)
     }
 
     val canCloseSearch = showVideoList && searchIsOpen && !showFilters && !showSort
