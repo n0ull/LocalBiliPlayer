@@ -8,13 +8,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
+import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.cache.ScanResult
 import app.n0ull140.localbiliplayer.cache.ScanResultStore
 import app.n0ull140.localbiliplayer.model.VideoItem
+import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,6 +27,16 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 internal enum class LibraryStatus { NEEDS_DIRECTORY, LOADING_RESULTS, NEEDS_SCAN, SCANNING, READY, SCAN_FAILED }
+
+internal sealed interface VideoOpenCheckResult {
+    data object Open : VideoOpenCheckResult
+
+    data class Missing(
+        val removedFromCache: Boolean,
+        val removedCount: Int,
+        val groupStillHasParts: Boolean,
+    ) : VideoOpenCheckResult
+}
 
 internal data class VideoListItem(val video: VideoItem) {
     val key = "${video.aid}_${video.cid}"
@@ -168,6 +183,106 @@ internal class ListState(
             }
         }
     }
+
+    fun removeVideo(video: VideoItem) {
+        scope.launch { removeVideosNow(listOf(video)) }
+    }
+
+    suspend fun checkBeforeOpen(
+        video: VideoItem,
+        groupParts: List<VideoItem>,
+        fromGroupRow: Boolean,
+        missingVideoAction: MissingVideoAction,
+    ): VideoOpenCheckResult = resolveVideoOpen(
+        clickedVideo = video,
+        groupParts = groupParts,
+        fromGroupRow = fromGroupRow,
+        missingVideoAction = missingVideoAction,
+        checkPlayability = repository::checkPlayability,
+        onRemoveMissing = ::removeVideosNow,
+    )
+
+    private suspend fun removeVideosNow(videos: List<VideoItem>) {
+        if (videos.isEmpty()) return
+        val targets = videos.mapTo(HashSet()) { it.aid to it.cid }
+        resultLock.withLock {
+            val savedDirectory = directory ?: return@withLock
+            val nextItems = removeMatchingVideos(
+                items = items,
+                aidOf = { it.video.aid },
+                cidOf = { it.video.cid },
+                targets = targets,
+            )
+            if (nextItems.size == items.size) return@withLock
+            items = nextItems
+            val partCountsByAid = nextItems.groupingBy { it.video.aid }.eachCount()
+            val collapsedAids = videos
+                .mapTo(HashSet(), VideoItem::aid)
+                .filterTo(HashSet()) { (partCountsByAid[it] ?: 0) <= 1 }
+            if (collapsedAids.isNotEmpty()) {
+                expandedAids = expandedAids - collapsedAids
+                expandedSearchAids = expandedSearchAids - collapsedAids
+            }
+            withContext(Dispatchers.IO) {
+                try {
+                    store.save(savedDirectory, nextItems.map(VideoListItem::video))
+                } catch (_: IOException) {
+                    // 保存失败时，内存中的列表仍保持已移除状态。
+                }
+            }
+        }
+    }
+}
+
+internal fun <T> removeMatchingVideos(
+    items: List<T>,
+    aidOf: (T) -> String,
+    cidOf: (T) -> String,
+    targets: Set<Pair<String, String>>,
+): List<T> {
+    if (targets.isEmpty()) return items
+    return items.filterNot { (aidOf(it) to cidOf(it)) in targets }
+}
+
+internal suspend fun <T> resolveVideoOpen(
+    clickedVideo: T,
+    groupParts: List<T>,
+    fromGroupRow: Boolean,
+    missingVideoAction: MissingVideoAction,
+    checkPlayability: suspend (T) -> CachePlayability,
+    onRemoveMissing: suspend (List<T>) -> Unit,
+): VideoOpenCheckResult {
+    if (checkPlayability(clickedVideo) != CachePlayability.FileUnavailable) {
+        return VideoOpenCheckResult.Open
+    }
+    if (!missingVideoAction.shouldRemoveFromList) {
+        return VideoOpenCheckResult.Missing(
+            removedFromCache = false,
+            removedCount = 0,
+            groupStillHasParts = fromGroupRow && groupParts.size > 1,
+        )
+    }
+    val missingParts = if (fromGroupRow && groupParts.size > 1) {
+        coroutineScope {
+            groupParts.map { part ->
+                async {
+                    if (part == clickedVideo || checkPlayability(part) == CachePlayability.FileUnavailable) {
+                        part
+                    } else {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    } else {
+        listOf(clickedVideo)
+    }
+    onRemoveMissing(missingParts)
+    return VideoOpenCheckResult.Missing(
+        removedFromCache = true,
+        removedCount = missingParts.size,
+        groupStillHasParts = fromGroupRow && groupParts.size > missingParts.size,
+    )
 }
 
 internal fun formatDuration(ms: Long): String {

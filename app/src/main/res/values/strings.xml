@@ -58,6 +58,9 @@
     <string name="library_show_matching_parts">仅显示匹配的分 P</string>
     <string name="library_part_fallback_title">第 %1$d P</string>
     <string name="library_part_resume">已看至 %1$s</string>
+    <string name="library_video_deleted_removed">视频已删除，已从缓存列表中移除</string>
+    <string name="library_video_deleted_parts_removed">已移除 %1$d 个已删除的分 P</string>
+    <string name="library_video_deleted_kept">视频已删除，已保留在缓存列表中</string>
     <string name="player_play_description">播放</string>
     <string name="player_media_settings_description">媒体设置</string>
     <string name="player_speed">倍速 %1$s</string>

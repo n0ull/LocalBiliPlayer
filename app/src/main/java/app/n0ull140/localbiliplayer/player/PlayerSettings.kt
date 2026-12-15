@@ -21,6 +21,18 @@ enum class ScreenOrientation(val label: String) {
     Landscape("横屏"),
 }
 
+/** 点击已删除的缓存视频时，对缓存列表中该条目的处理方式。 */
+enum class MissingVideoAction(val label: String) {
+    RemoveFromList("从缓存列表中删除"),
+    KeepInList("保留在缓存列表中"),
+    ;
+
+    val shouldRemoveFromList: Boolean get() = this == RemoveFromList
+}
+
+internal inline fun <reified T : Enum<T>> parseSettingEnum(raw: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == raw } ?: default
+
 /**
  * 播放设置，持久化到 SharedPreferences。
  * 新增设置项时：加枚举/属性 + 在设置页登记即可。
@@ -30,21 +42,21 @@ class PlayerSettings(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var resizeMode: ResizeMode
-        get() = ResizeMode.valueOf(prefs.getString(KEY_RESIZE, ResizeMode.Fit.name)!!)
+        get() = parseSettingEnum(prefs.getString(KEY_RESIZE, null), ResizeMode.Fit)
         set(value) {
             prefs.edit { putString(KEY_RESIZE, value.name) }
         }
 
     /** 竖屏视频的默认方向。 */
     var portraitDefault: ScreenOrientation
-        get() = ScreenOrientation.valueOf(prefs.getString(KEY_PORTRAIT, ScreenOrientation.Portrait.name)!!)
+        get() = parseSettingEnum(prefs.getString(KEY_PORTRAIT, null), ScreenOrientation.Portrait)
         set(value) {
             prefs.edit { putString(KEY_PORTRAIT, value.name) }
         }
 
     /** 横屏视频的默认方向。 */
     var landscapeDefault: ScreenOrientation
-        get() = ScreenOrientation.valueOf(prefs.getString(KEY_LANDSCAPE, ScreenOrientation.Landscape.name)!!)
+        get() = parseSettingEnum(prefs.getString(KEY_LANDSCAPE, null), ScreenOrientation.Landscape)
         set(value) {
             prefs.edit { putString(KEY_LANDSCAPE, value.name) }
         }
@@ -63,6 +75,13 @@ class PlayerSettings(context: Context) {
             prefs.edit { putBoolean(KEY_SUBTITLES_ENABLED, value) }
         }
 
+    /** 点击已删除的缓存视频时，从缓存列表删除或保留。 */
+    var missingVideoAction: MissingVideoAction
+        get() = parseSettingEnum(prefs.getString(KEY_MISSING_VIDEO_ACTION, null), MissingVideoAction.RemoveFromList)
+        set(value) {
+            prefs.edit { putString(KEY_MISSING_VIDEO_ACTION, value.name) }
+        }
+
     private companion object {
         const val PREFS_NAME = "player"
         const val KEY_RESIZE = "resizeMode"
@@ -70,5 +89,6 @@ class PlayerSettings(context: Context) {
         const val KEY_LANDSCAPE = "landscapeDefault"
         const val KEY_AUTO_RESUME = "autoResume"
         const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
+        const val KEY_MISSING_VIDEO_ACTION = "missingVideoAction"
     }
 }

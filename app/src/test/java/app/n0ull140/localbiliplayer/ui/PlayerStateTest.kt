@@ -228,13 +228,20 @@ class PlayerStateTest {
 
     @Test
     fun cachePlayabilityMapsPlayableToNullAndAllErrorsToDistinctNonBlankMessages() {
-        assertNull(CachePlayability.Playable.toBlockReason())
+        assertNull(CachePlayability.Playable.toBlockReason(removedFromCache = false))
+        assertNull(CachePlayability.Playable.toBlockReason(removedFromCache = true))
 
         val errorReasons = CachePlayability.entries
             .filter { it != CachePlayability.Playable }
-            .map { it.toBlockReason() }
+            .map { it.toBlockReason(removedFromCache = false) }
         assertTrue(errorReasons.all { !it.isNullOrBlank() })
         assertEquals(errorReasons.size, errorReasons.toSet().size)
+
+        val removedReason = CachePlayability.FileUnavailable.toBlockReason(removedFromCache = true)
+        val keptReason = CachePlayability.FileUnavailable.toBlockReason(removedFromCache = false)
+        assertTrue(!removedReason.isNullOrBlank())
+        assertTrue(!keptReason.isNullOrBlank())
+        assertTrue(removedReason != keptReason)
     }
 
     @Test

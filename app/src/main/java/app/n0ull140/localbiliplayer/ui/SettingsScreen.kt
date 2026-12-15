@@ -34,11 +34,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+import app.n0ull140.localbiliplayer.player.parseSettingEnum
 
 private data class Choice(val label: String, val value: String)
 
@@ -80,19 +82,27 @@ fun SettingsScreen(
             title = "默认适应模式",
             options = ResizeMode.entries.map { Choice(it.label, it.name) },
             selectedValue = playerSettings.resizeMode.name,
-            onSelect = { playerSettings.resizeMode = ResizeMode.valueOf(it) },
+            onSelect = { playerSettings.resizeMode = parseSettingEnum(it, ResizeMode.Fit) },
         ),
         SettingItem(
             title = "竖屏视频默认方向",
             options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
             selectedValue = playerSettings.portraitDefault.name,
-            onSelect = { playerSettings.portraitDefault = ScreenOrientation.valueOf(it) },
+            onSelect = { playerSettings.portraitDefault = parseSettingEnum(it, ScreenOrientation.Portrait) },
         ),
         SettingItem(
             title = "横屏视频默认方向",
             options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
             selectedValue = playerSettings.landscapeDefault.name,
-            onSelect = { playerSettings.landscapeDefault = ScreenOrientation.valueOf(it) },
+            onSelect = { playerSettings.landscapeDefault = parseSettingEnum(it, ScreenOrientation.Landscape) },
+        ),
+        SettingItem(
+            title = "点击已删除视频时",
+            options = MissingVideoAction.entries.map { Choice(it.label, it.name) },
+            selectedValue = playerSettings.missingVideoAction.name,
+            onSelect = {
+                playerSettings.missingVideoAction = parseSettingEnum(it, MissingVideoAction.RemoveFromList)
+            },
         ),
     )
 

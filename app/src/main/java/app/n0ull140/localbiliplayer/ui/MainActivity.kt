@@ -109,6 +109,7 @@ private fun AppNav(
             state = listState,
             progressStore = progressStore,
             autoResume = playerSettings.autoResume,
+            missingVideoAction = playerSettings.missingVideoAction,
             onOpenSettings = { onScreenChange(Screen.Settings) },
             onOpenVideo = { video, parts -> onScreenChange(Screen.Player(video, parts)) },
         )
@@ -135,6 +136,18 @@ private fun AppNav(
             subtitleStyleStore = subtitleStyleStore,
             parts = current.parts,
             onSelectPart = { target -> onScreenChange(Screen.Player(target, current.parts)) },
+            onMissingVideoRemoved = { missing ->
+                listState.removeVideo(missing)
+                val remainingParts = removeMatchingVideos(
+                    items = current.parts,
+                    aidOf = VideoItem::aid,
+                    cidOf = VideoItem::cid,
+                    targets = setOf(missing.aid to missing.cid),
+                )
+                if (remainingParts != current.parts) {
+                    onScreenChange(current.copy(parts = remainingParts))
+                }
+            },
             onBack = { onScreenChange(Screen.List) },
         )
     }
