@@ -13,11 +13,13 @@ import java.util.Locale
 internal enum class PlaybackPanel(val title: String) {
     More("播放设置"),
     Media("媒体设置"),
+    PlaybackMode("播放模式"),
     Resize("画面比例"),
     Subtitle("字幕"),
     SubtitleStyle("字幕样式"),
     AudioTrack("音轨"),
     Parts("选集"),
+    Playlist("播放列表"),
     Speed("倍速"),
     Seek("跳转时间"),
 }
@@ -126,6 +128,17 @@ internal class PlayerState(
     fun onSubtitlesLoaded(tracks: List<SubtitleTrack>) {
         subtitles = tracks
         selectedSubtitleId = if (subtitlesPreferredEnabled) tracks.firstOrNull()?.id else null
+    }
+
+    /** 同一播放会话内切换到另一条视频时重置单集态，跨 aid 时按新视频默认方向更新。 */
+    fun onVideoChanged(newOrientation: ScreenOrientation?) {
+        subtitles = emptyList()
+        selectedSubtitleId = null
+        blockReason = null
+        resumeHintPositionMs = null
+        if (newOrientation != null && orientation != newOrientation) {
+            orientation = newOrientation
+        }
     }
 
     fun selectSubtitle(trackId: String?) {

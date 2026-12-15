@@ -14,14 +14,14 @@ ui (Compose 页面与状态)
 
 - `model`：放纯数据结构和少量值校验（如 `VideoItem`、`SubtitleTrack`、`SubtitleStyleProfile`）。除了 `VideoItem` 用了 `android.net.Uri`，其余都是纯 Kotlin，不碰 IO 和 UI。
 - `cache`：以 `CacheRepository` 为对外入口，负责 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查和扫描快照（`ScanResultStore`）。
-- `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，由 `PlayerController` 通过 `MediaController` 统一管住播放连接、倍速、单集循环和音轨状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
+- `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，由 `PlayerController` 在会话内复用 `MediaController` 连接，统一管住播放队列、播放模式（`PlaybackMode`）、倍速和音轨状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
 - `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责，页面状态放在 `ListState` 和 `PlayerState`。
 
 ## 视频是怎么播出来的
 
 1. **授权并扫描**：在设置的验证页里通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标并发扫完目录、解析 `entry.json`，结果存进 `ScanResultStore`（私有 `scan_result.json`）。因为 SAF 遍历几百个目录要十多秒，所以首页启动直接读快照秒开，重新扫描交给用户手动触发，扫描完成后在首页以 Snackbar 提示更新结果。
 2. **播放前再查可用性与 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频前，先由 `CacheRepository.checkPlayability` 检查 `video.m4s`、`audio.m4s` 与 `index.json`，确认文件仍在且没有 DRM 保护；若原视频已被外部删除，留在列表页提示用户，并按设置项 `PlayerSettings.missingVideoAction`（默认从列表与 `scan_result.json` 移除，也可改为保留）处理，播放页内切换分 P 时同样按该设置兜底。
-3. **合并音视频流与后台播放**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，并启用 `mediaPlayback` 前台服务、音频焦点与本地唤醒锁（`WAKE_MODE_LOCAL`）。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。`PlayerController` 通过 `MediaController` 连接服务。
+3. **合并音视频流、播放队列与后台播放**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，并启用 `mediaPlayback` 前台服务、音频焦点与本地唤醒锁（`WAKE_MODE_LOCAL`）。进入播放页时，`ListState.buildPlaybackQueueSnapshot` 将首页当前筛选、排序、搜索结果展平为本次会话队列快照，交给 `PlayerController` 复用同一条 `MediaController` 连接管理；`PlaybackMode`（播完暂停 / 单集循环 / 分 P 连播 / 分 P 循环 / 列表连播 / 列表循环，由 `PlayerSettings.playbackMode` 持久化并与播放页同步）决定 `ExoPlayer` 当前加载的队列范围与循环模式，支持熄屏后台自动连播、无重载切换模式与失效条目自动跳过。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。
 4. **后台按需读字幕**：进入播放页后，再由 `CacheRepository.loadSubtitles` 在后台读取并解析 `subtitles/*.subtitle`，不拖慢起播速度。
 
 ## 为什么这样选
@@ -36,7 +36,7 @@ ui (Compose 页面与状态)
 ## 改代码容易踩的坑
 
 - **改 `VideoItem` 字段别忘升快照版本**：`ScanResultStore` 目前是 `SCHEMA_VERSION = 3`。增改扫描落盘字段时，同步改 `EntryJsonParser`、`SafCacheSource`、`ScanResultStore` 并递增版本号，让老快照自动失效触发重扫，同时更新 `EntryJsonAndScanStoreTest`。
-- **别让 UI 绕开封装层**：读缓存文件统一走 `CacheRepository`，播放实例、倍速和单集循环统一留在 `PlayerController`，不要在 UI 里另抄一份状态，也不要在 UI 直接用 `ContentResolver` 读缓存或自己建 `ExoPlayer`。
+- **别让 UI 绕开封装层**：读缓存文件统一走 `CacheRepository`，播放实例、播放队列、播放模式和倍速统一留在 `PlayerController`，不要在 UI 里另抄一份状态，也不要在 UI 直接用 `ContentResolver` 读缓存或自己建 `ExoPlayer`。
 - **续播记录分了两个 SharedPreferences**：`PlaybackProgressStore` 把播放进度存在 `playback_progress`，把每个 `aid` 最近看的分 P 存在 `playback_last_part`。拆分是为了不让多 P 索引污染设置页显示的「已记录 N 个视频」计数；清理单集进度或拖回开头时，两边必须同步清理。
 - **B 站本地缓存目录备忘**（Android 12 真机样本：518 个 `aid`、527 条流、约 97.3 GB，约 75 个竖屏视频）：
 
@@ -61,14 +61,13 @@ download/<aid>/c_<cid>/
 
 **架构债与顺带发现（按需随新功能演进，不提前重构）**
 
-- **`MediaController` 切视频重连成本**：`PlayerController.play()` 当前每次切视频都先停止释放再重连 `PlaybackService`。单视频与手动切分 P 场景状态干净，但后续做播放列表与自动连播（`#3`）时需改为复用连接直接切换 `MediaItem`，避免切集导致通知栏闪断与短暂停顿。
 - **缓存快照协调偏浅（`#9`）**：`ScanResultStore` 目前由 `MainActivity` 构造并由 `ListState` 协调 `sourceUri` 校验、快照落盘与 `IOException` 容错；后续做合集/缓存扩展（`#4`）时，适合收进 `CacheRepository` 背后，使 UI 只面对单一缓存入口。
-- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；后续叠加连播、时间轴章节或手势时，可将播放会话级协调收拢为窄接口深模块。
+- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；后续叠加合集、时间轴章节或手势时，可将播放会话级协调收拢为窄接口深模块。
 - **顺带发现（现状可接受）**：
   - `PlaybackService` 默认启用了 `setHandleAudioBecomingNoisy(true)`（拔出耳机自动暂停），与耳机线控（`#2`）相邻但属标准媒体行为，保持现状。
-  - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`repeatOne` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
+  - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`playbackMode` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
 
 **以后再做（当前未实现）**
 
 - 多画质（多 `qn`）切换（目前 `SafCacheSource` 只取首个非 `subtitles` 目录，也没有多流模型和切换界面）。
-- 弹幕、播放列表与自动连播（含多 P 播完自动下一 P）、单视频时间轴章节、合集，以及双击和亮度/音量手势。
+- 弹幕、单视频时间轴章节、合集（接入后 `PlaybackMode` 的分 P 范围扩展为分 P / 合集），以及双击和亮度/音量手势。

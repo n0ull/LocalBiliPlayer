@@ -21,6 +21,27 @@ enum class ScreenOrientation(val label: String) {
     Landscape("横屏"),
 }
 
+/** 播放连播范围。 */
+enum class PlaybackScope {
+    Single,
+    Parts,
+    List,
+}
+
+/** 播放模式：统一描述连播范围与播完循环策略，消除互斥冲突。 */
+enum class PlaybackMode(
+    val label: String,
+    val scope: PlaybackScope,
+    val loops: Boolean,
+) {
+    StopAfterCurrent("播完暂停", PlaybackScope.Single, loops = false),
+    RepeatOne("单集循环", PlaybackScope.Single, loops = true),
+    SequentialParts("分 P 连播", PlaybackScope.Parts, loops = false),
+    LoopParts("分 P 循环", PlaybackScope.Parts, loops = true),
+    SequentialList("列表连播", PlaybackScope.List, loops = false),
+    LoopList("列表循环", PlaybackScope.List, loops = true),
+}
+
 /** 点击已删除的缓存视频时，对缓存列表中该条目的处理方式。 */
 enum class MissingVideoAction(val label: String) {
     RemoveFromList("从缓存列表中删除"),
@@ -82,6 +103,13 @@ class PlayerSettings(context: Context) {
             prefs.edit { putBoolean(KEY_BACKGROUND_PLAYBACK, value) }
         }
 
+    /** 默认播放模式（播放页切换会同步记住）。 */
+    var playbackMode: PlaybackMode
+        get() = parseSettingEnum(prefs.getString(KEY_PLAYBACK_MODE, null), PlaybackMode.StopAfterCurrent)
+        set(value) {
+            prefs.edit { putString(KEY_PLAYBACK_MODE, value.name) }
+        }
+
     /** 点击已删除的缓存视频时，从缓存列表删除或保留。 */
     var missingVideoAction: MissingVideoAction
         get() = parseSettingEnum(prefs.getString(KEY_MISSING_VIDEO_ACTION, null), MissingVideoAction.RemoveFromList)
@@ -97,6 +125,7 @@ class PlayerSettings(context: Context) {
         const val KEY_AUTO_RESUME = "autoResume"
         const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
         const val KEY_BACKGROUND_PLAYBACK = "backgroundPlayback"
+        const val KEY_PLAYBACK_MODE = "playbackMode"
         const val KEY_MISSING_VIDEO_ACTION = "missingVideoAction"
     }
 }

@@ -69,6 +69,47 @@ internal fun filterVideoGroups(
     }
 }
 
+/**
+ * 将当前首页可见分组展平为播放队列快照：
+ * 保留分组顺序与组内分 P 顺序；若开启筛选或仅命中子分 P 标题，则只收录匹配的分 P。
+ */
+internal fun flattenPlaybackQueue(
+    groups: List<VideoGroup>,
+    filter: LibraryFilter,
+    query: String,
+): List<VideoItem> = flattenGroupParts(
+    groups = groups,
+    titleOf = VideoGroup::title,
+    partsOf = VideoGroup::parts,
+    partTitleOf = VideoItem::partTitle,
+    query = query,
+    isFilterActive = filter.isActive,
+    partMatchesFilter = filter::matches,
+)
+
+internal fun <G, P> flattenGroupParts(
+    groups: List<G>,
+    titleOf: (G) -> String,
+    partsOf: (G) -> List<P>,
+    partTitleOf: (P) -> String,
+    query: String,
+    isFilterActive: Boolean,
+    partMatchesFilter: (P) -> Boolean,
+): List<P> {
+    val keyword = query.trim()
+    return buildList {
+        for (group in groups) {
+            val allParts = partsOf(group)
+            val titleMatched = keyword.isEmpty() || titleOf(group).contains(keyword, ignoreCase = true)
+            for (part in allParts) {
+                if (isFilterActive && !partMatchesFilter(part)) continue
+                if (!titleMatched && !partTitleOf(part).contains(keyword, ignoreCase = true)) continue
+                add(part)
+            }
+        }
+    }
+}
+
 internal fun pickDefaultPart(
     group: VideoGroup,
     progressStore: PlaybackProgressStore,

@@ -229,6 +229,9 @@ internal class ListState internal constructor(
     fun partsFor(aid: String): List<VideoItem> =
         groups.firstOrNull { it.aid == aid }?.parts.orEmpty()
 
+    fun buildPlaybackQueueSnapshot(): List<VideoItem> =
+        flattenPlaybackQueue(visibleGroups, filter, titleQuery)
+
     fun removeVideo(video: VideoItem) {
         scope.launch { removeVideosNow(listOf(video)) }
     }

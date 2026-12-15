@@ -45,4 +45,27 @@ class PlayerSettingsTest {
         assertTrue(MissingVideoAction.RemoveFromList.shouldRemoveFromList)
         assertFalse(MissingVideoAction.KeepInList.shouldRemoveFromList)
     }
+
+    @Test
+    fun playbackModeParsesAllValidValuesAndMapsScopeAndLoopSemantics() {
+        PlaybackMode.entries.forEach { mode ->
+            assertEquals(mode, parseSettingEnum(mode.name, PlaybackMode.StopAfterCurrent))
+        }
+        assertEquals(
+            PlaybackMode.StopAfterCurrent,
+            parseSettingEnum("invalid", PlaybackMode.StopAfterCurrent),
+        )
+        assertEquals(PlaybackScope.Single, PlaybackMode.StopAfterCurrent.scope)
+        assertFalse(PlaybackMode.StopAfterCurrent.loops)
+        assertEquals(PlaybackScope.Single, PlaybackMode.RepeatOne.scope)
+        assertTrue(PlaybackMode.RepeatOne.loops)
+        assertEquals(PlaybackScope.Parts, PlaybackMode.SequentialParts.scope)
+        assertFalse(PlaybackMode.SequentialParts.loops)
+        assertEquals(PlaybackScope.Parts, PlaybackMode.LoopParts.scope)
+        assertTrue(PlaybackMode.LoopParts.loops)
+        assertEquals(PlaybackScope.List, PlaybackMode.SequentialList.scope)
+        assertFalse(PlaybackMode.SequentialList.loops)
+        assertEquals(PlaybackScope.List, PlaybackMode.LoopList.scope)
+        assertTrue(PlaybackMode.LoopList.loops)
+    }
 }
