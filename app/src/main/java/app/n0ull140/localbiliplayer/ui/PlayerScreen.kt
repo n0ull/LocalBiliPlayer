@@ -40,6 +40,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -122,7 +125,7 @@ import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.AudioTracksState
-import app.n0ull140.localbiliplayer.player.PlaybackPosition
+import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerController
 import app.n0ull140.localbiliplayer.player.PlayerSettings
@@ -130,134 +133,173 @@ import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import app.n0ull140.localbiliplayer.player.SubtitleStyleState
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+import app.n0ull140.localbiliplayer.player.isSameVideo
+import app.n0ull140.localbiliplayer.player.videoMediaId
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.media3.ui.R as Media3UiR
 
+private data class PendingResumeHint(
+    val mediaId: String,
+    val positionMs: Long,
+)
+
 @UnstableApi
 @Composable
 fun PlayerScreen(
-    video: VideoItem,
+    initialVideo: VideoItem,
+    initialQueue: List<VideoItem>,
     repository: CacheRepository,
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    parts: List<VideoItem>,
-    onSelectPart: (VideoItem) -> Unit,
-    onMissingVideoRemoved: (VideoItem) -> Unit,
-    onBack: () -> Unit,
-) {
-    // 窗口方向与系统栏状态挂在 aid 级，避免多 P 切换时销毁重建触发竖屏闪屏。
-    var windowOrientation by remember(video.aid) {
-        mutableStateOf(if (video.isPortrait) settings.portraitDefault else settings.landscapeDefault)
-    }
-    var windowShowSystemBars by remember(video.aid) { mutableStateOf(true) }
-    PlaybackWindow(windowOrientation, windowShowSystemBars)
-
-    key(video) {
-        PlayerScreenBody(
-            video = video,
-            parts = parts,
-            repository = repository,
-            settings = settings,
-            progressStore = progressStore,
-            subtitleStyleStore = subtitleStyleStore,
-            onWindowStateChanged = { orientation, showBars ->
-                windowOrientation = orientation
-                windowShowSystemBars = showBars
-            },
-            onSelectPart = onSelectPart,
-            onMissingVideoRemoved = onMissingVideoRemoved,
-            onBack = onBack,
-        )
-    }
-}
-
-@UnstableApi
-@Composable
-private fun PlayerScreenBody(
-    video: VideoItem,
-    parts: List<VideoItem>,
-    repository: CacheRepository,
-    settings: PlayerSettings,
-    progressStore: PlaybackProgressStore,
-    subtitleStyleStore: SubtitleStyleStore,
-    onWindowStateChanged: (ScreenOrientation, Boolean) -> Unit,
-    onSelectPart: (VideoItem) -> Unit,
+    partsForAid: (String) -> List<VideoItem>,
     onMissingVideoRemoved: (VideoItem) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val saveProgress: (PlaybackPosition?) -> Unit = remember(video, settings, progressStore) {
-        { position ->
-            if (settings.autoResume && position != null) {
-                progressStore.save(video, position.positionMs, position.durationMs, position.ended)
-            }
-        }
-    }
-    val controller = remember(context, saveProgress) {
-        PlayerController(context, onProgressCheckpoint = saveProgress)
+    val sessionScope = rememberCoroutineScope()
+    val currentPartsForAid by rememberUpdatedState(partsForAid)
+    val currentOnMissingVideoRemoved by rememberUpdatedState(onMissingVideoRemoved)
+
+    val controller = remember(context, settings, progressStore) {
+        var created: PlayerController? = null
+        PlayerController(
+            context = context,
+            partsForAid = { aid -> currentPartsForAid(aid) },
+            initialPlaybackMode = settings.playbackMode,
+            onProgressCheckpoint = { target, position ->
+                if (settings.autoResume) {
+                    progressStore.save(target, position.positionMs, position.durationMs, position.ended)
+                }
+            },
+            onItemPlaybackError = { failedVideo, error ->
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
+                    settings.missingVideoAction.shouldRemoveFromList
+                ) {
+                    currentOnMissingVideoRemoved(failedVideo)
+                    created?.removeFromQueue(failedVideo)
+                }
+                val active = created?.currentVideo?.value
+                if (active != null && !active.isSameVideo(failedVideo)) {
+                    val skippedTitle = failedVideo.title.ifBlank { "未命名视频" }
+                    Toast.makeText(context, "已跳过无法播放的视频：$skippedTitle", Toast.LENGTH_SHORT).show()
+                }
+            },
+        ).also { created = it }
     }
     val player by controller.player.collectAsState()
+    val currentVideo by controller.currentVideo.collectAsState()
+    val sessionQueue by controller.sessionQueue.collectAsState()
     val playbackSpeed by controller.playbackSpeed.collectAsState()
-    val repeatOne by controller.repeatOne.collectAsState()
+    val playbackMode by controller.playbackMode.collectAsState()
     val isPlaying by controller.isPlaying.collectAsState()
     val hasPlayerError by controller.hasPlayerError.collectAsState()
     val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
     val audioTracksState by controller.audioTracks.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val orderedParts = remember(parts, video) { parts.ifEmpty { listOf(video) } }
-    val hasOtherPart = orderedParts.any { it.aid != video.aid || it.cid != video.cid }
-    val hasMultipleParts = orderedParts.size > 1 || hasOtherPart
 
-    val state = remember(video, settings) {
+    val activeVideo = currentVideo ?: initialVideo
+    val displayQueue = remember(sessionQueue, initialQueue, activeVideo) {
+        sessionQueue.ifEmpty { initialQueue.ifEmpty { listOf(activeVideo) } }
+    }
+    val orderedParts = currentPartsForAid(activeVideo.aid).ifEmpty { listOf(activeVideo) }
+    val hasMultipleParts = orderedParts.size > 1 || orderedParts.any { !it.isSameVideo(activeVideo) }
+    val hasPlaylist = displayQueue.size > 1
+    val currentQueueIndex = displayQueue.indexOfFirst { it.isSameVideo(activeVideo) }
+
+    val state = remember(initialVideo, settings) {
         PlayerState(
-            initialOrientation = if (video.isPortrait) settings.portraitDefault else settings.landscapeDefault,
+            initialOrientation = if (initialVideo.isPortrait) settings.portraitDefault else settings.landscapeDefault,
             initialResizeMode = settings.resizeMode,
             initialLandscape = isLandscapeConfig,
             initialSubtitlesEnabled = settings.subtitlesEnabled,
         )
     }
-    var activeSubtitleLines by remember(video) { mutableStateOf<List<String>>(emptyList()) }
+    PlaybackWindow(state.orientation, state.showSystemBars)
+
+    var activeSubtitleLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var backgroundPlayback by remember(settings) { mutableStateOf(settings.backgroundPlayback) }
-    val currentSaveProgress by rememberUpdatedState(saveProgress)
+    var pendingResumeHint by remember { mutableStateOf<PendingResumeHint?>(null) }
+    var previousVideoKey by remember { mutableStateOf(videoMediaId(initialVideo)) }
+    var previousAid by remember { mutableStateOf(initialVideo.aid) }
     val currentBackgroundPlayback by rememberUpdatedState(backgroundPlayback)
 
-    LaunchedEffect(state.orientation, state.showSystemBars) {
-        onWindowStateChanged(state.orientation, state.showSystemBars)
+    val selectQueueVideo: (VideoItem) -> Unit = { target ->
+        if (!target.isSameVideo(activeVideo)) {
+            sessionScope.launch {
+                val playability = repository.checkPlayability(target)
+                val removedFromCache = playability == CachePlayability.FileUnavailable &&
+                    settings.missingVideoAction.shouldRemoveFromList
+                if (removedFromCache) {
+                    currentOnMissingVideoRemoved(target)
+                    controller.removeFromQueue(target)
+                }
+                val problem = playability.toBlockReason(removedFromCache = removedFromCache)
+                if (problem != null) {
+                    Toast.makeText(context, problem, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val resumePositionMs = if (settings.autoResume) progressStore.load(target) else null
+                pendingResumeHint = resumePositionMs?.let { PendingResumeHint(videoMediaId(target), it) }
+                controller.selectVideo(target, startPositionMs = resumePositionMs ?: 0L)
+            }
+        }
     }
+
     LaunchedEffect(isLandscapeConfig) {
         state.onConfigurationChanged(isLandscapeConfig)
     }
-    LaunchedEffect(repository, video) {
-        if (video.subtitlesDirUri != null) {
-            state.onSubtitlesLoaded(repository.loadSubtitles(video))
+    LaunchedEffect(repository, activeVideo) {
+        val currentKey = videoMediaId(activeVideo)
+        if (currentKey != previousVideoKey) {
+            val nextOrientation = if (activeVideo.aid != previousAid) {
+                if (activeVideo.isPortrait) settings.portraitDefault else settings.landscapeDefault
+            } else {
+                null
+            }
+            previousVideoKey = currentKey
+            previousAid = activeVideo.aid
+            state.onVideoChanged(nextOrientation)
+            activeSubtitleLines = emptyList()
+            val pending = pendingResumeHint
+            if (pending != null && pending.mediaId == currentKey) {
+                state.showResumeHint(pending.positionMs)
+                pendingResumeHint = null
+            }
+        }
+        if (activeVideo.subtitlesDirUri != null) {
+            state.onSubtitlesLoaded(repository.loadSubtitles(activeVideo))
         }
     }
-    LaunchedEffect(controller, repository, video) {
-        val playability = repository.checkPlayability(video)
+    LaunchedEffect(controller, repository, initialVideo, initialQueue) {
+        val playability = repository.checkPlayability(initialVideo)
         val removedFromCache = playability == CachePlayability.FileUnavailable &&
             settings.missingVideoAction.shouldRemoveFromList
         if (removedFromCache) {
-            onMissingVideoRemoved(video)
+            currentOnMissingVideoRemoved(initialVideo)
         }
         val problem = playability.toBlockReason(removedFromCache = removedFromCache)
         state.onBlockReasonResolved(problem)
         if (problem == null) {
-            val resumePositionMs = if (settings.autoResume) progressStore.load(video) else null
+            val resumePositionMs = if (settings.autoResume) progressStore.load(initialVideo) else null
             if (resumePositionMs != null) {
                 state.showResumeHint(resumePositionMs)
             }
-            controller.play(video, startPositionMs = resumePositionMs ?: 0L)
+            controller.play(
+                video = initialVideo,
+                queue = initialQueue,
+                startPositionMs = resumePositionMs ?: 0L,
+            )
         }
     }
     DisposableEffect(controller) {
         onDispose {
-            saveProgress(controller.currentPosition())
+            controller.checkpointProgress()
             controller.release()
         }
     }
@@ -265,7 +307,7 @@ private fun PlayerScreenBody(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    currentSaveProgress(controller.currentPosition())
+                    controller.checkpointProgress()
                     controller.onEnterBackground(allowBackgroundPlayback = currentBackgroundPlayback)
                 }
                 Lifecycle.Event.ON_START -> controller.onEnterForeground()
@@ -279,7 +321,7 @@ private fun PlayerScreenBody(
         if (!isPlaying) return@LaunchedEffect
         while (true) {
             delay(PROGRESS_SAVE_INTERVAL_MS.milliseconds)
-            saveProgress(controller.currentPosition())
+            controller.checkpointProgress()
         }
     }
     LaunchedEffect(controller, state.activeSubtitleTrack, isPlaying, positionDiscontinuityTick) {
@@ -311,7 +353,7 @@ private fun PlayerScreenBody(
     }
 
     val exitPlayer: () -> Unit = {
-        saveProgress(controller.currentPosition())
+        controller.checkpointProgress()
         onBack()
     }
 
@@ -440,14 +482,26 @@ private fun PlayerScreenBody(
         }
 
         if (state.showTopBar) {
-            val topBarPartLabel = if (hasMultipleParts || video.pageIndex > 1) video.partDisplayLabel else null
+            val topBarPartLabel = if (hasMultipleParts || activeVideo.pageIndex > 1) {
+                activeVideo.partDisplayLabel
+            } else {
+                null
+            }
+            val topBarActionLabel = when {
+                hasMultipleParts -> "选集"
+                hasPlaylist -> "列表"
+                else -> null
+            }
             TopBar(
-                title = video.title,
+                title = activeVideo.title,
                 partLabel = topBarPartLabel,
-                hasMultipleParts = hasMultipleParts,
+                actionLabel = topBarActionLabel,
                 insets = controlsInsets,
                 isLandscape = state.isLandscape,
-                onOpenParts = { state.openPanel(PlaybackPanel.Parts) },
+                onAction = {
+                    val targetPanel = if (hasMultipleParts) PlaybackPanel.Parts else PlaybackPanel.Playlist
+                    state.openPanel(targetPanel)
+                },
                 onBack = exitPlayer,
                 onMenu = { state.openPanel(PlaybackPanel.More) },
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -499,7 +553,7 @@ private fun PlayerScreenBody(
                 insets = controlsInsets,
                 onRestart = {
                     controller.restart()
-                    progressStore.clear(video)
+                    progressStore.clear(activeVideo)
                     state.dismissResumeHint()
                 },
                 modifier = Modifier.align(Alignment.BottomStart),
@@ -510,27 +564,31 @@ private fun PlayerScreenBody(
         if (activePanel != null) {
             key(activePanel) {
                 val isSeekPanel = activePanel == PlaybackPanel.Seek
+                val isPlaylistPanel = activePanel == PlaybackPanel.Playlist
                 PlaybackPanelSheet(
                     title = activePanel.title,
                     isLandscape = state.isLandscape,
                     insets = controlsInsets,
                     autoFocusClose = !isSeekPanel,
                     avoidIme = isSeekPanel,
+                    scrollable = !isPlaylistPanel,
                     onDismiss = state::dismissPanel,
                 ) {
                     PlaybackPanelContent(
                         panel = activePanel,
                         state = state,
-                        video = video,
+                        video = activeVideo,
                         orderedParts = orderedParts,
                         hasMultipleParts = hasMultipleParts,
+                        displayQueue = displayQueue,
+                        currentQueueIndex = currentQueueIndex,
                         controller = controller,
                         settings = settings,
                         subtitleStyleState = subtitleStyleState,
                         subtitleStyleStore = subtitleStyleStore,
                         audioTracksState = audioTracksState,
                         playbackSpeed = playbackSpeed,
-                        repeatOne = repeatOne,
+                        playbackMode = playbackMode,
                         backgroundPlayback = backgroundPlayback,
                         onToggleBackgroundPlayback = {
                             val next = !backgroundPlayback
@@ -540,7 +598,7 @@ private fun PlayerScreenBody(
                         },
                         isPlaying = isPlaying,
                         positionDiscontinuityTick = positionDiscontinuityTick,
-                        onSelectPart = onSelectPart,
+                        onSelectVideo = selectQueueVideo,
                     )
                 }
             }
@@ -562,18 +620,20 @@ private fun ColumnScope.PlaybackPanelContent(
     video: VideoItem,
     orderedParts: List<VideoItem>,
     hasMultipleParts: Boolean,
+    displayQueue: List<VideoItem>,
+    currentQueueIndex: Int,
     controller: PlayerController,
     settings: PlayerSettings,
     subtitleStyleState: SubtitleStyleState,
     subtitleStyleStore: SubtitleStyleStore,
     audioTracksState: AudioTracksState,
     playbackSpeed: Float,
-    repeatOne: Boolean,
+    playbackMode: PlaybackMode,
     backgroundPlayback: Boolean,
     onToggleBackgroundPlayback: () -> Unit,
     isPlaying: Boolean,
     positionDiscontinuityTick: Int,
-    onSelectPart: (VideoItem) -> Unit,
+    onSelectVideo: (VideoItem) -> Unit,
 ) {
     when (panel) {
         PlaybackPanel.More -> {
@@ -587,20 +647,32 @@ private fun ColumnScope.PlaybackPanelContent(
                     state.openPanel(PlaybackPanel.Parts)
                 }
             }
+            if (displayQueue.size > 1) {
+                val countSummary = if (currentQueueIndex >= 0) {
+                    "${currentQueueIndex + 1}/${displayQueue.size}"
+                } else {
+                    "${displayQueue.size}"
+                }
+                MenuRow("播放列表", trailing = countSummary) {
+                    state.openPanel(PlaybackPanel.Playlist)
+                }
+            }
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
-            MenuRow(
-                text = "单集循环",
-                trailing = if (repeatOne) "✓" else null,
-                onClick = {
-                    controller.setRepeatOne(!repeatOne)
-                    state.dismissPanel()
-                },
-            )
+            MenuRow("播放模式", trailing = playbackMode.label) {
+                state.openPanel(PlaybackPanel.PlaybackMode)
+            }
             MenuRow(
                 text = "后台播放",
                 trailing = if (backgroundPlayback) "✓" else null,
                 onClick = onToggleBackgroundPlayback,
             )
+        }
+        PlaybackPanel.PlaybackMode -> PlaybackMode.entries.forEach { mode ->
+            MenuRadioRow(mode.label, selected = mode == playbackMode) {
+                controller.setPlaybackMode(mode)
+                settings.playbackMode = mode
+                state.dismissPanel()
+            }
         }
         PlaybackPanel.Media -> {
             MenuRow("画面比例", trailing = state.resizeMode.shortLabel) {
@@ -658,11 +730,42 @@ private fun ColumnScope.PlaybackPanelContent(
             }
         }
         PlaybackPanel.Parts -> orderedParts.forEach { part ->
-            val selected = part.aid == video.aid && part.cid == video.cid
+            val selected = part.isSameVideo(video)
             MenuPartRow(part = part, selected = selected) {
                 state.dismissPanel()
                 if (!selected) {
-                    onSelectPart(part)
+                    onSelectVideo(part)
+                }
+            }
+        }
+        PlaybackPanel.Playlist -> {
+            val multiPartAids = remember(displayQueue) {
+                displayQueue.groupingBy(VideoItem::aid)
+                    .eachCount()
+                    .filterValues { it > 1 }
+                    .keys
+            }
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = currentQueueIndex.coerceAtLeast(0),
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(displayQueue, key = { videoMediaId(it) }) { item ->
+                    val selected = item.isSameVideo(video)
+                    val showPartLabel = item.aid in multiPartAids || item.pageIndex > 1
+                    MenuQueueRow(
+                        video = item,
+                        showPartLabel = showPartLabel,
+                        selected = selected,
+                        onClick = {
+                            state.dismissPanel()
+                            if (!selected) {
+                                onSelectVideo(item)
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -897,10 +1000,10 @@ private fun TimeSegmentField(
 private fun TopBar(
     title: String,
     partLabel: String?,
-    hasMultipleParts: Boolean,
+    actionLabel: String?,
     insets: WindowInsets,
     isLandscape: Boolean,
-    onOpenParts: () -> Unit,
+    onAction: () -> Unit,
     onBack: () -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
@@ -941,13 +1044,13 @@ private fun TopBar(
                 )
             }
         }
-        if (hasMultipleParts) {
+        if (actionLabel != null) {
             TextButton(
-                onClick = onOpenParts,
+                onClick = onAction,
                 colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("选集", style = MaterialTheme.typography.labelLarge)
+                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
             }
         }
         IconButton(onClick = onMenu) {
@@ -1075,6 +1178,7 @@ private fun PlaybackPanelSheet(
     insets: WindowInsets,
     autoFocusClose: Boolean = true,
     avoidIme: Boolean = false,
+    scrollable: Boolean = true,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -1139,12 +1243,13 @@ private fun PlaybackPanelSheet(
                 }
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            val contentModifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = isLandscape)
+                .let { if (scrollable) it.verticalScroll(rememberScrollState()) else it }
+                .padding(horizontal = 4.dp, vertical = 6.dp)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = isLandscape)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                modifier = contentModifier,
                 content = content,
             )
         }
@@ -1241,6 +1346,56 @@ private fun MenuPartRow(part: VideoItem, selected: Boolean, onClick: () -> Unit)
                     text = formatDuration(part.durationMs),
                     color = Color.White.copy(alpha = 0.6f),
                     style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuQueueRow(
+    video: VideoItem,
+    showPartLabel: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val title = video.title.ifBlank { stringResource(R.string.library_untitled_video) }
+    val subtitle = buildList {
+        if (showPartLabel) add(video.partDisplayLabel)
+        video.ownerName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+        video.durationMs.takeIf { it > 0L }?.let { add(formatDuration(it)) }
+    }.joinToString(" · ")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = PLAYER_ACCENT,
+                unselectedColor = Color.White.copy(alpha = 0.65f),
+            ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (selected) PLAYER_ACCENT else Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -54,33 +55,47 @@ data class AudioTracksState(
 
 /**
  * 封装 Media3：通过 [PlaybackService] 托管合并后的 video.m4s + audio.m4s 播放，
- * 并统一维护播放器连接与倍速、单集循环、音轨、续播起播及进度快照读取。
+ * 并在会话内复用播放器连接，统一维护播放队列、播放模式、倍速、音轨、续播起播与进度快照。
  */
 @UnstableApi
 class PlayerController internal constructor(
-    private val createPlayer: suspend (VideoItem, Long) -> Player,
+    private val connectPlayer: suspend () -> Player,
     private val releasePlayer: (Player) -> Unit = Player::release,
-    private val onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
+    private val partsForAid: (String) -> List<VideoItem> = { emptyList() },
+    private val onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
+    private val onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
+    initialPlaybackMode: PlaybackMode = PlaybackMode.StopAfterCurrent,
+    private val toMediaItem: (VideoItem) -> MediaItem = VideoItem::toPlaybackMediaItem,
 ) {
     constructor(
         context: Context,
-        onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
+        partsForAid: (String) -> List<VideoItem>,
+        initialPlaybackMode: PlaybackMode = PlaybackMode.StopAfterCurrent,
+        onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
+        onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
     ) : this(
-        createPlayer = { video, startPositionMs ->
-            connectAndPlayInService(context, video, startPositionMs)
-        },
+        connectPlayer = { connectSessionPlayer(context) },
         releasePlayer = ::stopAndReleasePlayer,
+        partsForAid = partsForAid,
         onProgressCheckpoint = onProgressCheckpoint,
+        onItemPlaybackError = onItemPlaybackError,
+        initialPlaybackMode = initialPlaybackMode,
     )
 
     private val _player = MutableStateFlow<Player?>(null)
     val player: StateFlow<Player?> = _player.asStateFlow()
 
+    private val _currentVideo = MutableStateFlow<VideoItem?>(null)
+    val currentVideo: StateFlow<VideoItem?> = _currentVideo.asStateFlow()
+
+    private val _sessionQueue = MutableStateFlow<List<VideoItem>>(emptyList())
+    val sessionQueue: StateFlow<List<VideoItem>> = _sessionQueue.asStateFlow()
+
     private val _playbackSpeed = MutableStateFlow(1f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
-    private val _repeatOne = MutableStateFlow(false)
-    val repeatOne: StateFlow<Boolean> = _repeatOne.asStateFlow()
+    private val _playbackMode = MutableStateFlow(initialPlaybackMode)
+    val playbackMode: StateFlow<PlaybackMode> = _playbackMode.asStateFlow()
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -94,23 +109,23 @@ class PlayerController internal constructor(
     private val _audioTracks = MutableStateFlow(AudioTracksState())
     val audioTracks: StateFlow<AudioTracksState> = _audioTracks.asStateFlow()
 
+    private var activeQueue: List<VideoItem> = emptyList()
     private var pausedByBackground = false
+    private var mutatingQueue = false
+    private var consecutiveErrorSkips = 0
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             _playbackSpeed.value = playbackParameters.speed
         }
 
-        override fun onRepeatModeChanged(repeatMode: Int) {
-            _repeatOne.value = repeatMode == Player.REPEAT_MODE_ONE
-        }
-
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
             if (isPlaying) {
                 pausedByBackground = false
+                consecutiveErrorSkips = 0
             } else {
-                currentPosition()?.let(onProgressCheckpoint)
+                emitCurrentCheckpoint()
             }
         }
 
@@ -122,16 +137,18 @@ class PlayerController internal constructor(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                currentPosition()?.let(onProgressCheckpoint)
+                emitCurrentCheckpoint()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _hasPlayerError.value = true
+            handlePlayerError(error)
         }
 
         override fun onPlayerErrorChanged(error: PlaybackException?) {
-            _hasPlayerError.value = error != null
+            if (error == null) {
+                _hasPlayerError.value = false
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -139,6 +156,32 @@ class PlayerController internal constructor(
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
+            _positionDiscontinuityTick.value++
+            if (mutatingQueue || oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
+            val previousVideo = activeQueue.getOrNull(oldPosition.mediaItemIndex) ?: return
+            val autoEnded = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+            val durationMs = previousVideo.durationMs.coerceAtLeast(0L)
+            val positionMs = if (autoEnded && durationMs > 0L) {
+                durationMs
+            } else {
+                oldPosition.positionMs.coerceAtLeast(0L)
+            }
+            onProgressCheckpoint(
+                previousVideo,
+                PlaybackPosition(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    ended = autoEnded,
+                ),
+            )
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mutatingQueue) return
+            val resolved = resolveTransitionedVideo(mediaItem) ?: return
+            if (_currentVideo.value?.isSameVideo(resolved) == true) return
+            _currentVideo.value = resolved
+            _hasPlayerError.value = false
             _positionDiscontinuityTick.value++
         }
 
@@ -155,21 +198,96 @@ class PlayerController internal constructor(
         }
     }
 
-    suspend fun play(video: VideoItem, startPositionMs: Long = 0L) {
-        release()
-        val nextPlayer = try {
-            createPlayer(video, startPositionMs.coerceAtLeast(0L))
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            _hasPlayerError.value = true
-            return
-        }
-        attachPlayer(nextPlayer)
+    /** 启动或重置本次播放会话，并复用已有服务连接加载对应队列。 */
+    suspend fun play(
+        video: VideoItem,
+        queue: List<VideoItem> = listOf(video),
+        startPositionMs: Long = 0L,
+    ) {
+        val normalizedQueue = normalizeSessionQueue(video, queue)
+        _sessionQueue.value = normalizedQueue
+        _currentVideo.value = video
+        consecutiveErrorSkips = 0
+        _hasPlayerError.value = false
+
+        val player = ensureConnected() ?: return
+        val targetQueue = resolveActiveQueueFor(video, _playbackMode.value)
+        val startIndex = targetQueue.indexOfFirst { it.isSameVideo(video) }.coerceAtLeast(0)
+        loadQueueIntoPlayer(
+            player = player,
+            targetQueue = targetQueue,
+            startIndex = startIndex,
+            startPositionMs = startPositionMs.coerceAtLeast(0L),
+        )
     }
 
-    internal fun attachPlayer(nextPlayer: Player) {
+    /** 在当前会话内切换到指定视频，尽量复用现有连接与时间线。 */
+    suspend fun selectVideo(target: VideoItem, startPositionMs: Long = 0L) {
+        val previous = _currentVideo.value
+        if (previous != null && !previous.isSameVideo(target)) {
+            emitCurrentCheckpoint()
+        }
+        val existing = _player.value
+        if (existing == null) {
+            play(target, _sessionQueue.value, startPositionMs)
+            return
+        }
+
+        _currentVideo.value = target
+        consecutiveErrorSkips = 0
+        _hasPlayerError.value = false
+        val clampedStartMs = startPositionMs.coerceAtLeast(0L)
+        val targetQueue = resolveActiveQueueFor(target, _playbackMode.value)
+        val targetIndex = targetQueue.indexOfFirst { it.isSameVideo(target) }.coerceAtLeast(0)
+        val canSeekInPlace = sameVideoSequence(activeQueue, targetQueue) &&
+            existing.mediaItemCount == activeQueue.size &&
+            targetIndex in 0 until existing.mediaItemCount &&
+            existing.playerError == null &&
+            existing.playbackState != Player.STATE_IDLE
+        if (canSeekInPlace) {
+            existing.seekTo(targetIndex, clampedStartMs)
+            existing.playWhenReady = true
+            _positionDiscontinuityTick.value++
+        } else {
+            loadQueueIntoPlayer(
+                player = existing,
+                targetQueue = targetQueue,
+                startIndex = targetIndex,
+                startPositionMs = clampedStartMs,
+            )
+        }
+    }
+
+    /** 将已删除的失效视频从会话队列与当前时间线移除（不打断正在播放的其他视频）。 */
+    fun removeFromQueue(video: VideoItem) {
+        _sessionQueue.value = _sessionQueue.value.filterNot { it.isSameVideo(video) }
+        val activeIndex = activeQueue.indexOfFirst { it.isSameVideo(video) }
+        if (activeIndex < 0) return
+        if (_currentVideo.value?.isSameVideo(video) == true) return
+        activeQueue = activeQueue.toMutableList().apply { removeAt(activeIndex) }
+        val current = _player.value ?: return
+        if (current.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
+            activeIndex in 0 until current.mediaItemCount
+        ) {
+            mutatingQueue = true
+            try {
+                current.removeMediaItem(activeIndex)
+            } finally {
+                mutatingQueue = false
+            }
+        }
+    }
+
+    internal fun attachPlayer(
+        nextPlayer: Player,
+        currentVideo: VideoItem? = _currentVideo.value,
+        activeQueue: List<VideoItem> = this.activeQueue,
+        sessionQueue: List<VideoItem> = _sessionQueue.value,
+    ) {
         release()
+        _currentVideo.value = currentVideo
+        _sessionQueue.value = sessionQueue
+        this.activeQueue = activeQueue
         applyParameters(nextPlayer)
         nextPlayer.addListener(playerListener)
         _isPlaying.value = nextPlayer.isPlaying
@@ -235,6 +353,11 @@ class PlayerController internal constructor(
         )
     }
 
+    /** 主动对当前播放条目触发一次进度落盘回调（切后台、定时或退出前调用）。 */
+    fun checkpointProgress() {
+        emitCurrentCheckpoint()
+    }
+
     fun seekTo(positionMs: Long): Boolean {
         val current = _player.value ?: return false
         if (current.playbackState == Player.STATE_IDLE || current.playerError != null) {
@@ -244,13 +367,16 @@ class PlayerController internal constructor(
         val clamped = if (rawDuration > 0L) positionMs.coerceIn(0L, rawDuration) else positionMs.coerceAtLeast(0L)
         current.seekTo(clamped)
         _positionDiscontinuityTick.value++
-        onProgressCheckpoint(
-            PlaybackPosition(
-                positionMs = clamped,
-                durationMs = rawDuration,
-                ended = rawDuration > 0L && clamped >= rawDuration,
-            ),
-        )
+        _currentVideo.value?.let { video ->
+            onProgressCheckpoint(
+                video,
+                PlaybackPosition(
+                    positionMs = clamped,
+                    durationMs = rawDuration,
+                    ended = rawDuration > 0L && clamped >= rawDuration,
+                ),
+            )
+        }
         return true
     }
 
@@ -263,13 +389,18 @@ class PlayerController internal constructor(
         }
     }
 
-    fun setRepeatOne(enabled: Boolean) {
-        _repeatOne.value = enabled
+    /** 切换播放模式：同步更新 Media3 循环模式，并在不打断当前播放的前提下调整队列。 */
+    fun setPlaybackMode(mode: PlaybackMode) {
+        _playbackMode.value = mode
         val current = _player.value ?: return
-        val targetMode = targetRepeatMode(enabled)
-        if (current.repeatMode != targetMode) {
-            current.repeatMode = targetMode
+        val targetRepeat = mode.toMedia3RepeatMode()
+        if (current.repeatMode != targetRepeat) {
+            current.repeatMode = targetRepeat
         }
+        val video = _currentVideo.value ?: return
+        val targetQueue = resolveActiveQueueFor(video, mode)
+        if (sameVideoSequence(activeQueue, targetQueue)) return
+        syncPlayerQueueKeepingCurrent(current, targetQueue, video)
     }
 
     fun disableAudioTrack() {
@@ -301,6 +432,8 @@ class PlayerController internal constructor(
 
     fun release() {
         pausedByBackground = false
+        consecutiveErrorSkips = 0
+        activeQueue = emptyList()
         val current = _player.value ?: return
         _player.value = null
         _isPlaying.value = false
@@ -309,6 +442,143 @@ class PlayerController internal constructor(
         current.removeListener(playerListener)
         releasePlayer(current)
     }
+
+    private suspend fun ensureConnected(): Player? {
+        _player.value?.let { return it }
+        val connected = try {
+            connectPlayer()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            _hasPlayerError.value = true
+            return null
+        }
+        attachPlayer(
+            nextPlayer = connected,
+            currentVideo = _currentVideo.value,
+            activeQueue = activeQueue,
+            sessionQueue = _sessionQueue.value,
+        )
+        return connected
+    }
+
+    private fun loadQueueIntoPlayer(
+        player: Player,
+        targetQueue: List<VideoItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ) {
+        activeQueue = targetQueue
+        applyParameters(player)
+        mutatingQueue = true
+        try {
+            player.setMediaItems(targetQueue.map(toMediaItem), startIndex, startPositionMs)
+            player.prepare()
+            player.playWhenReady = true
+        } finally {
+            mutatingQueue = false
+        }
+        _positionDiscontinuityTick.value++
+    }
+
+    private fun syncPlayerQueueKeepingCurrent(
+        player: Player,
+        targetQueue: List<VideoItem>,
+        currentVideo: VideoItem,
+    ) {
+        if (!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) || player.mediaItemCount == 0) {
+            activeQueue = targetQueue
+            return
+        }
+        val currentIndex = player.currentMediaItemIndex
+        val targetIndex = targetQueue.indexOfFirst { it.isSameVideo(currentVideo) }
+        if (currentIndex !in 0 until player.mediaItemCount || targetIndex < 0) {
+            activeQueue = targetQueue
+            return
+        }
+        val beforeItems = targetQueue.subList(0, targetIndex).map(toMediaItem)
+        val afterItems = targetQueue.subList(targetIndex + 1, targetQueue.size).map(toMediaItem)
+        mutatingQueue = true
+        try {
+            val count = player.mediaItemCount
+            if (currentIndex + 1 < count) {
+                player.removeMediaItems(currentIndex + 1, count)
+            }
+            if (currentIndex > 0) {
+                player.removeMediaItems(0, currentIndex)
+            }
+            if (beforeItems.isNotEmpty()) {
+                player.addMediaItems(0, beforeItems)
+            }
+            if (afterItems.isNotEmpty()) {
+                player.addMediaItems(afterItems)
+            }
+            activeQueue = targetQueue
+        } finally {
+            mutatingQueue = false
+        }
+    }
+
+    private fun handlePlayerError(error: PlaybackException) {
+        val current = _player.value
+        val currentIndex = current?.currentMediaItemIndex?.takeIf { it in activeQueue.indices }
+            ?: activeQueue.indexOfFirst { item -> _currentVideo.value?.isSameVideo(item) == true }
+        val failedVideo = activeQueue.getOrNull(currentIndex) ?: _currentVideo.value
+        val nextIndex = if (current != null && currentIndex in activeQueue.indices) {
+            resolveNextIndexAfterError(
+                currentIndex = currentIndex,
+                queueSize = activeQueue.size,
+                mode = _playbackMode.value,
+                consecutiveSkips = consecutiveErrorSkips,
+            )
+        } else {
+            null
+        }
+
+        if (nextIndex != null && current != null) {
+            consecutiveErrorSkips++
+            val nextVideo = activeQueue[nextIndex]
+            _currentVideo.value = nextVideo
+            _hasPlayerError.value = false
+            mutatingQueue = true
+            try {
+                current.seekTo(nextIndex, 0L)
+                current.prepare()
+                current.playWhenReady = true
+            } finally {
+                mutatingQueue = false
+            }
+            _positionDiscontinuityTick.value++
+            failedVideo?.let { onItemPlaybackError(it, error) }
+            return
+        }
+
+        _hasPlayerError.value = true
+        failedVideo?.let { onItemPlaybackError(it, error) }
+    }
+
+    private fun resolveTransitionedVideo(mediaItem: MediaItem?): VideoItem? {
+        val mediaId = mediaItem?.mediaId
+        if (!mediaId.isNullOrBlank()) {
+            activeQueue.firstOrNull { videoMediaId(it) == mediaId }?.let { return it }
+        }
+        val index = _player.value?.currentMediaItemIndex ?: return null
+        return activeQueue.getOrNull(index)
+    }
+
+    private fun emitCurrentCheckpoint() {
+        val video = _currentVideo.value ?: return
+        val position = currentPosition() ?: return
+        onProgressCheckpoint(video, position)
+    }
+
+    private fun resolveActiveQueueFor(video: VideoItem, mode: PlaybackMode): List<VideoItem> =
+        resolvePlaybackQueue(
+            mode = mode,
+            currentVideo = video,
+            currentParts = partsForAid(video.aid),
+            sessionQueue = _sessionQueue.value,
+        )
 
     private fun refreshAudioTracks(target: Player? = _player.value) {
         if (target == null || !target.isCommandAvailable(Player.COMMAND_GET_TRACKS)) {
@@ -332,22 +602,62 @@ class PlayerController internal constructor(
         if (target.playbackParameters.speed != speed) {
             target.playbackParameters = target.playbackParameters.withSpeed(speed)
         }
-        val targetMode = targetRepeatMode(_repeatOne.value)
-        if (target.repeatMode != targetMode) {
-            target.repeatMode = targetMode
+        val targetRepeat = _playbackMode.value.toMedia3RepeatMode()
+        if (target.repeatMode != targetRepeat) {
+            target.repeatMode = targetRepeat
         }
     }
+}
 
-    private fun targetRepeatMode(repeatOne: Boolean): Int =
-        if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+internal fun videoMediaId(video: VideoItem): String = "${video.aid}_${video.cid}"
+
+internal fun VideoItem.isSameVideo(other: VideoItem): Boolean =
+    aid == other.aid && cid == other.cid
+
+internal fun normalizeSessionQueue(video: VideoItem, queue: List<VideoItem>): List<VideoItem> =
+    if (queue.any { it.isSameVideo(video) }) queue else listOf(video) + queue
+
+internal fun resolvePlaybackQueue(
+    mode: PlaybackMode,
+    currentVideo: VideoItem,
+    currentParts: List<VideoItem>,
+    sessionQueue: List<VideoItem>,
+): List<VideoItem> = when (mode.scope) {
+    PlaybackScope.Single -> listOf(currentVideo)
+    PlaybackScope.Parts -> currentParts.takeIf { parts -> parts.any { it.isSameVideo(currentVideo) } }
+        ?: listOf(currentVideo)
+    PlaybackScope.List -> sessionQueue.takeIf { queue -> queue.any { it.isSameVideo(currentVideo) } }
+        ?: listOf(currentVideo)
+}
+
+internal fun PlaybackMode.toMedia3RepeatMode(): Int = when {
+    !loops -> Player.REPEAT_MODE_OFF
+    scope == PlaybackScope.Single -> Player.REPEAT_MODE_ONE
+    else -> Player.REPEAT_MODE_ALL
+}
+
+internal fun resolveNextIndexAfterError(
+    currentIndex: Int,
+    queueSize: Int,
+    mode: PlaybackMode,
+    consecutiveSkips: Int,
+): Int? {
+    if (queueSize <= 1 || currentIndex !in 0 until queueSize) return null
+    if (consecutiveSkips >= queueSize - 1) return null
+    if (currentIndex + 1 < queueSize) return currentIndex + 1
+    return if (mode.loops) 0 else null
+}
+
+private fun sameVideoSequence(first: List<VideoItem>, second: List<VideoItem>): Boolean {
+    if (first.size != second.size) return false
+    for (i in first.indices) {
+        if (!first[i].isSameVideo(second[i])) return false
+    }
+    return true
 }
 
 @UnstableApi
-private suspend fun connectAndPlayInService(
-    context: Context,
-    video: VideoItem,
-    startPositionMs: Long,
-): MediaController {
+private suspend fun connectSessionPlayer(context: Context): MediaController {
     val controller = connectMediaController(context)
     if (controller.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
         controller.trackSelectionParameters = controller.trackSelectionParameters
@@ -356,14 +666,6 @@ private suspend fun connectAndPlayInService(
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .build()
     }
-    val mediaItem = video.toPlaybackMediaItem()
-    if (startPositionMs > 0L) {
-        controller.setMediaItem(mediaItem, startPositionMs)
-    } else {
-        controller.setMediaItem(mediaItem)
-    }
-    controller.prepare()
-    controller.playWhenReady = true
     return controller
 }
 

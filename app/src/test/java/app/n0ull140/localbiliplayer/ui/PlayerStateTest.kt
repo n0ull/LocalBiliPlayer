@@ -593,4 +593,40 @@ class PlayerStateTest {
         assertTrue(overHourDuration is SeekTimeResult.Invalid)
         assertTrue((overHourDuration as SeekTimeResult.Invalid).message.contains(formatTimestamp(3_600_000L)))
     }
+
+    @Test
+    fun onVideoChangedResetsPerVideoStateKeepsSubtitlePreferenceAndUpdatesOrientationWhenRequested() {
+        val track = SubtitleTrack("zh", "zh", isAi = false, label = "中文", cues = listOf(SubtitleCue(0L, 1000L, "a")))
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+            initialSubtitlesEnabled = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.onSubtitlesLoaded(listOf(track))
+        state.showResumeHint(25_000L)
+        state.onBlockReasonResolved("临时错误")
+
+        // 同 aid 切分 P 不改变方向，清空单集字幕、阻断提示与续播提示，但保留字幕偏好
+        state.onVideoChanged(newOrientation = null)
+        assertEquals(ScreenOrientation.Landscape, state.orientation)
+        assertFalse(state.hasSubtitles)
+        assertNull(state.selectedSubtitleId)
+        assertNull(state.blockReason)
+        assertNull(state.resumeHintPositionMs)
+        assertTrue(state.subtitlesPreferredEnabled)
+
+        // 跨 aid 切视频时按传入默认方向更新
+        state.onVideoChanged(newOrientation = ScreenOrientation.Portrait)
+        assertEquals(ScreenOrientation.Portrait, state.orientation)
+
+        // 播放模式与播放列表面板打开关闭行为与既有面板一致
+        state.openPanel(PlaybackPanel.PlaybackMode)
+        assertEquals(PlaybackPanel.PlaybackMode, state.panel)
+        assertTrue(state.handleBack())
+        state.openPanel(PlaybackPanel.Playlist)
+        assertEquals(PlaybackPanel.Playlist, state.panel)
+        assertTrue(state.handleBack())
+    }
 }

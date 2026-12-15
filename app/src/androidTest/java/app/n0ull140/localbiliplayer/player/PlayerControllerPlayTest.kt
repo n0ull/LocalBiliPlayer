@@ -1,20 +1,27 @@
 package app.n0ull140.localbiliplayer.player
 
+import android.content.ComponentName
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.n0ull140.localbiliplayer.model.VideoItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -28,47 +35,156 @@ import java.lang.reflect.Proxy
 class PlayerControllerPlayTest {
 
     @Test
-    fun playClampsNegativeStartReleasesPreviousBeforeCreatingAndAppliesParameters() = runBlocking {
+    fun playReusesConnectionSelectsInPlaceSwitchesModeWithoutReloadAndHandlesTransitions() = runBlocking {
         val events = mutableListOf<String>()
+        val checkpoints = mutableListOf<Pair<String, PlaybackPosition>>()
         val created = mutableListOf<StubPlayer>()
+        val a1p1 = video(aid = "a_1", cid = "c_1", pageIndex = 1)
+        val a1p2 = video(aid = "a_1", cid = "c_2", pageIndex = 2)
+        val a2p1 = video(aid = "a_2", cid = "c_3", pageIndex = 1)
+        val fullQueue = listOf(a1p1, a1p2, a2p1)
+        val commands = Player.Commands.Builder()
+            .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .build()
         val controller = PlayerController(
-            createPlayer = { video, startPositionMs ->
-                events += "create:${video.cid}:$startPositionMs"
-                StubPlayer(video.cid, events).also { created += it }
+            connectPlayer = {
+                events += "connect"
+                StubPlayer(tag = "session", events = events, availableCommands = commands)
+                    .also { created += it }
                     .proxy
             },
+            partsForAid = { aid -> fullQueue.filter { it.aid == aid } },
+            onProgressCheckpoint = { item, pos -> checkpoints += videoMediaId(item) to pos },
         )
         controller.setPlaybackSpeed(1.5f)
-        controller.setRepeatOne(true)
 
-        val firstVideo = video("c_1")
-        controller.play(firstVideo, startPositionMs = -500L)
-
-        assertEquals(listOf("create:c_1:0"), events)
+        // 1. 首次播放（默认 StopAfterCurrent）：建立 1 次连接，加载单集并夹紧负起始时间
+        controller.play(a1p1, queue = fullQueue, startPositionMs = -500L)
         assertEquals(1, created.size)
-        val firstStub = created[0]
-        assertSame(firstStub.proxy, controller.player.value)
-        assertEquals(1.5f, firstStub.playbackParameters.speed, 0f)
-        assertEquals(Player.REPEAT_MODE_ONE, firstStub.repeatMode)
-        assertEquals(1, firstStub.listeners.size)
+        val stub = created.single()
+        assertSame(stub.proxy, controller.player.value)
+        assertEquals(a1p1, controller.currentVideo.value)
+        assertEquals(fullQueue, controller.sessionQueue.value)
+        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
+        assertEquals(0L, stub.currentPosition)
+        assertEquals(1.5f, stub.playbackParameters.speed, 0f)
+        assertEquals(Player.REPEAT_MODE_OFF, stub.repeatMode)
 
-        val secondVideo = video("c_2")
-        controller.play(secondVideo, startPositionMs = 42_000L)
+        // 2. 切到列表循环：不重建连接、不调用 setMediaItems，直接用 addMediaItems 补齐其余项
+        val setCountBeforeModeSwitch = stub.setMediaItemsCalls
+        controller.setPlaybackMode(PlaybackMode.LoopList)
+        assertEquals(setCountBeforeModeSwitch, stub.setMediaItemsCalls)
+        assertEquals(Player.REPEAT_MODE_ALL, stub.repeatMode)
+        assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
 
-        assertEquals(
-            listOf("create:c_1:0", "release:c_1", "create:c_2:42000"),
-            events,
-        )
-        assertTrue(firstStub.released)
-        assertTrue(firstStub.listeners.isEmpty())
-        val secondStub = created[1]
-        assertSame(secondStub.proxy, controller.player.value)
-        assertEquals(1.5f, secondStub.playbackParameters.speed, 0f)
-        assertEquals(Player.REPEAT_MODE_ONE, secondStub.repeatMode)
-        assertFalse(secondStub.released)
+        // 3. 在队列内手动选集：复用同一连接与时间线，直接 seekTo(index, pos)，并先为上一集存进度
+        stub.currentPosition = 35_000L
+        controller.selectVideo(a2p1, startPositionMs = 42_000L)
+        assertEquals(1, created.size)
+        assertEquals(setCountBeforeModeSwitch, stub.setMediaItemsCalls)
+        assertEquals(2, stub.currentMediaItemIndex)
+        assertEquals(42_000L, stub.currentPosition)
+        assertEquals(a2p1, controller.currentVideo.value)
+        assertEquals("a_1_c_1" to PlaybackPosition(35_000L, 120_000L, ended = false), checkpoints.last())
+
+        // 4. 切回分 P 连播（当前为单 P a_2）：保留当前播放项并移除前后多余条目，不重连不重载
+        controller.setPlaybackMode(PlaybackMode.SequentialParts)
+        assertEquals(setCountBeforeModeSwitch, stub.setMediaItemsCalls)
+        assertEquals(Player.REPEAT_MODE_OFF, stub.repeatMode)
+        assertEquals(listOf("a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
+
+        // 5. 切回列表连播并模拟后台自动连播切集：旧视频落盘 ended=true，currentVideo 跟随切到下一集
+        controller.setPlaybackMode(PlaybackMode.SequentialList)
+        assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(2, stub.currentMediaItemIndex)
+        stub.dispatchAutoTransition(fromIndex = 1, toIndex = 2, oldPosMs = 119_500L)
+        assertEquals("a_1_c_2" to PlaybackPosition(120_000L, 120_000L, ended = true), checkpoints.last())
+        assertEquals(a2p1, controller.currentVideo.value)
+
+        // 6. 移除非当前失效条目：同步更新 sessionQueue 与播放器时间线
+        controller.removeFromQueue(a1p2)
+        assertEquals(listOf(a1p1, a2p1), controller.sessionQueue.value)
+        assertEquals(listOf("a_1_c_1", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
 
         controller.release()
-        assertTrue(secondStub.released)
+        assertTrue(stub.released)
+    }
+
+    @Test
+    fun playerErrorAutoSkipsBrokenItemInQueueAndStopsWhenAllItemsFail() = runBlocking {
+        val events = mutableListOf<String>()
+        val failedIds = mutableListOf<String>()
+        val v1 = video(aid = "a_1", cid = "c_1", pageIndex = 1)
+        val v2 = video(aid = "a_2", cid = "c_2", pageIndex = 1)
+        val commands = Player.Commands.Builder()
+            .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .build()
+        val stub = StubPlayer(tag = "skip", events = events, availableCommands = commands)
+        val controller = PlayerController(
+            connectPlayer = { stub.proxy },
+            initialPlaybackMode = PlaybackMode.LoopList,
+            onItemPlaybackError = { item, _ -> failedIds += videoMediaId(item) },
+        )
+
+        controller.play(v1, queue = listOf(v1, v2))
+        assertEquals(v1, controller.currentVideo.value)
+
+        // v1 报错时自动跳到 v2，不置 hasPlayerError
+        val ioError = object : PlaybackException("missing", null, ERROR_CODE_IO_FILE_NOT_FOUND, Bundle.EMPTY, 0L) {}
+        stub.dispatchPlayerError(ioError)
+        assertEquals(v2, controller.currentVideo.value)
+        assertEquals(1, stub.currentMediaItemIndex)
+        assertFalse(controller.hasPlayerError.value)
+        assertEquals(listOf("a_1_c_1"), failedIds)
+
+        // v2 也报错时连续跳过达到队列上限，停止跳过并置 hasPlayerError=true
+        stub.dispatchPlayerError(ioError)
+        assertTrue(controller.hasPlayerError.value)
+        assertEquals(listOf("a_1_c_1", "a_2_c_2"), failedIds)
+    }
+
+    @Test
+    fun playbackServiceAcceptsLargeQueueOverMediaControllerIpcWithoutTransactionOverflow() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val longBaseUri = "content://com.android.externalstorage.documents/tree/" +
+            "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload/document/" +
+            "primary%3AAndroid%2Fdata%2Ftv.danmaku.bili%2Fdownload"
+        val largeQueue = (1..600).map { index ->
+            video(aid = "100000$index", cid = "200000$index", pageIndex = 1).copy(
+                title = "【测试大队列】第 $index 个本地缓存视频标题用于验证 MediaSession Binder 分片传输",
+                ownerName = "测试UP主_$index",
+                videoUri = Uri.parse("$longBaseUri%2F100000$index%2Fc_200000$index%2F80%2Fvideo.m4s"),
+                audioUri = Uri.parse("$longBaseUri%2F100000$index%2Fc_200000$index%2F80%2Faudio.m4s"),
+                coverUri = Uri.parse("$longBaseUri%2F100000$index%2Fc_200000$index%2Fcover.jpg"),
+            )
+        }
+        val mediaItems = largeQueue.map(VideoItem::toPlaybackMediaItem)
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        val controller = future.get()
+        try {
+            withContext(Dispatchers.Main) {
+                controller.setMediaItems(mediaItems, 300, 0L)
+                assertEquals(600, controller.mediaItemCount)
+                assertEquals("100000301_200000301", controller.currentMediaItem?.mediaId)
+
+                // 模拟切回单集再切回大列表（removeMediaItems + addMediaItems 分片 IPC）
+                controller.removeMediaItems(301, 600)
+                controller.removeMediaItems(0, 300)
+                assertEquals(1, controller.mediaItemCount)
+                controller.addMediaItems(0, mediaItems.subList(0, 300))
+                controller.addMediaItems(mediaItems.subList(301, 600))
+                assertEquals(600, controller.mediaItemCount)
+                assertEquals(300, controller.currentMediaItemIndex)
+            }
+        } finally {
+            withContext(Dispatchers.Main) {
+                stopAndReleasePlayer(controller)
+            }
+        }
     }
 
     @Test
@@ -124,7 +240,7 @@ class PlayerControllerPlayTest {
     @Test
     fun playFailureSetsErrorWithoutCrashing() = runBlocking {
         val controller = PlayerController(
-            createPlayer = { _, _ -> throw IllegalStateException("service failed") },
+            connectPlayer = { throw IllegalStateException("service failed") },
         )
 
         controller.play(video("c_err"))
@@ -186,7 +302,7 @@ class PlayerControllerPlayTest {
             availableCommands = commands,
             currentTracks = tracks,
         )
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
 
         controller.attachPlayer(stub.proxy)
         val initial = controller.audioTracks.value
@@ -232,8 +348,8 @@ class PlayerControllerPlayTest {
         assertEquals(AudioTracksState(), controller.audioTracks.value)
     }
 
-    private fun video(cid: String) = VideoItem(
-        aid = "a_1",
+    private fun video(cid: String, aid: String = "a_1", pageIndex: Int = 1) = VideoItem(
+        aid = aid,
         cid = cid,
         title = "测试视频",
         ownerName = "作者",
@@ -241,7 +357,7 @@ class PlayerControllerPlayTest {
         qualityLabel = "1080P",
         width = 1920,
         height = 1080,
-        pageIndex = 1,
+        pageIndex = pageIndex,
         timeCreateStamp = 1_000L,
         playable = true,
         videoUri = Uri.EMPTY,
@@ -259,6 +375,14 @@ class PlayerControllerPlayTest {
     ) {
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
         var repeatMode: Int = Player.REPEAT_MODE_OFF
+        var playbackState: Int = Player.STATE_READY
+        var currentPosition: Long = 0L
+        var duration: Long = 120_000L
+        var playWhenReady: Boolean = false
+        var playerError: PlaybackException? = null
+        var currentMediaItemIndex: Int = 0
+        val mediaItems = mutableListOf<MediaItem>()
+        var setMediaItemsCalls: Int = 0
         var released: Boolean = false
         val listeners = mutableListOf<Player.Listener>()
 
@@ -285,8 +409,13 @@ class PlayerControllerPlayTest {
                     listeners -= args[0] as Player.Listener
                     Unit
                 }
-                "isPlaying" -> false
-                "getPlayerError" -> null
+                "isPlaying" -> playWhenReady && playbackState == Player.STATE_READY && playerError == null
+                "getPlayWhenReady" -> playWhenReady
+                "setPlayWhenReady" -> {
+                    playWhenReady = args[0] as Boolean
+                    Unit
+                }
+                "getPlayerError" -> playerError
                 "isCommandAvailable" -> availableCommands.contains(args[0] as Int)
                 "getCurrentTracks" -> currentTracks
                 "getTrackSelectionParameters" -> trackSelectionParameters
@@ -298,14 +427,70 @@ class PlayerControllerPlayTest {
                     }
                     Unit
                 }
-                "getDuration" -> C.TIME_UNSET
-                "getPlaybackState" -> Player.STATE_BUFFERING
-                "getCurrentPosition" -> 0L
+                "getDuration" -> duration
+                "getPlaybackState" -> playbackState
+                "getCurrentPosition" -> currentPosition
+                "getMediaItemCount" -> mediaItems.size
+                "getCurrentMediaItemIndex" -> currentMediaItemIndex
+                "setMediaItems" -> {
+                    setMediaItemsCalls++
+                    mediaItems.clear()
+                    mediaItems.addAll(asMediaItems(args[0]))
+                    currentMediaItemIndex = (args.getOrNull(1) as? Int) ?: 0
+                    currentPosition = (args.getOrNull(2) as? Long) ?: 0L
+                    Unit
+                }
+                "addMediaItems" -> {
+                    if (args.size == 2) {
+                        val index = args[0] as Int
+                        val items = asMediaItems(args[1])
+                        mediaItems.addAll(index, items)
+                        if (index <= currentMediaItemIndex) {
+                            currentMediaItemIndex += items.size
+                        }
+                    } else {
+                        mediaItems.addAll(asMediaItems(args[0]))
+                    }
+                    Unit
+                }
+                "removeMediaItems" -> {
+                    val from = args[0] as Int
+                    val to = args[1] as Int
+                    val removedCount = to - from
+                    mediaItems.subList(from, to).clear()
+                    if (to <= currentMediaItemIndex) {
+                        currentMediaItemIndex -= removedCount
+                    }
+                    Unit
+                }
+                "removeMediaItem" -> {
+                    val index = args[0] as Int
+                    mediaItems.removeAt(index)
+                    if (index < currentMediaItemIndex) {
+                        currentMediaItemIndex--
+                    }
+                    Unit
+                }
+                "seekTo" -> {
+                    if (args.size == 2) {
+                        currentMediaItemIndex = args[0] as Int
+                        currentPosition = args[1] as Long
+                    } else {
+                        currentPosition = args[0] as Long
+                    }
+                    Unit
+                }
+                "prepare" -> {
+                    playerError = null
+                    playbackState = Player.STATE_READY
+                    Unit
+                }
                 "stop" -> {
                     events += "stop:$tag"
                     Unit
                 }
                 "clearMediaItems" -> {
+                    mediaItems.clear()
                     events += "clearMediaItems:$tag"
                     Unit
                 }
@@ -325,5 +510,27 @@ class PlayerControllerPlayTest {
             availableCommands = commands
             listeners.toList().forEach { it.onAvailableCommandsChanged(commands) }
         }
+
+        fun dispatchAutoTransition(fromIndex: Int, toIndex: Int, oldPosMs: Long) {
+            currentMediaItemIndex = toIndex
+            currentPosition = 0L
+            val oldInfo = Player.PositionInfo(null, fromIndex, null, null, fromIndex, oldPosMs, oldPosMs, 0, 0)
+            val newInfo = Player.PositionInfo(null, toIndex, null, null, toIndex, 0L, 0L, 0, 0)
+            listeners.toList().forEach {
+                it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_AUTO_TRANSITION)
+                it.onMediaItemTransition(mediaItems.getOrNull(toIndex), Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            }
+        }
+
+        fun dispatchPlayerError(error: PlaybackException) {
+            playerError = error
+            listeners.toList().forEach {
+                it.onPlayerErrorChanged(error)
+                it.onPlayerError(error)
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun asMediaItems(raw: Any?): List<MediaItem> = raw as List<MediaItem>
     }
 }

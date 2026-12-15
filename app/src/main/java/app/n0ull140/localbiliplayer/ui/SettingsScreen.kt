@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
+import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
@@ -49,8 +50,10 @@ private data class Choice(
 private data class SettingItem(
     val title: String,
     val options: List<Choice>,
+    val hint: String? = null,
 ) {
     val selectedLabel: String get() = options.firstOrNull(Choice::selected)?.label.orEmpty()
+    val supportingText: String get() = if (hint != null) "$selectedLabel（$hint）" else selectedLabel
 }
 
 /** 设置页：入口 + 数据驱动的选项列表（新增设置只需加一条 item）。 */
@@ -105,6 +108,15 @@ fun SettingsScreen(
             },
         ),
         SettingItem(
+            title = "默认播放模式",
+            options = PlaybackMode.entries.map { mode ->
+                Choice(mode.label, selected = mode == playerSettings.playbackMode) {
+                    playerSettings.playbackMode = mode
+                }
+            },
+            hint = "播放页切换会同步记住",
+        ),
+        SettingItem(
             title = "点击已删除视频时",
             options = MissingVideoAction.entries.map { action ->
                 Choice(action.label, selected = action == playerSettings.missingVideoAction) {
@@ -142,7 +154,7 @@ fun SettingsScreen(
             HorizontalDivider()
             items.forEach { item ->
                 ListItem(
-                    supportingContent = { Text(item.selectedLabel) },
+                    supportingContent = { Text(item.supportingText) },
                     modifier = Modifier.clickable { dialogItem = item },
                 ) {
                     Text(item.title)

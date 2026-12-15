@@ -18,13 +18,15 @@ class PlayerControllerTest {
 
     @Test
     fun initialStateUsesDefaultsAndIgnoresInvalidSpeed() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unexpected player creation") })
+        val controller = PlayerController(connectPlayer = { error("unexpected player creation") })
 
         assertNull(controller.player.value)
+        assertNull(controller.currentVideo.value)
+        assertTrue(controller.sessionQueue.value.isEmpty())
         assertFalse(controller.isPlaying.value)
         assertNull(controller.currentPosition())
         assertEquals(1f, controller.playbackSpeed.value, 0f)
-        assertFalse(controller.repeatOne.value)
+        assertEquals(PlaybackMode.StopAfterCurrent, controller.playbackMode.value)
 
         controller.setPlaybackSpeed(0f)
         controller.setPlaybackSpeed(-1f)
@@ -35,11 +37,11 @@ class PlayerControllerTest {
 
     @Test
     fun parametersConfiguredBeforeAttachApplyToAttachedPlayer() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val fake = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
 
         controller.setPlaybackSpeed(1.5f)
-        controller.setRepeatOne(true)
+        controller.setPlaybackMode(PlaybackMode.RepeatOne)
         controller.attachPlayer(fake.proxy)
 
         assertSame(fake.proxy, controller.player.value)
@@ -50,24 +52,26 @@ class PlayerControllerTest {
 
     @Test
     fun settersAndPlayerCallbacksStaySynchronizedInBothDirections() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val fake = FakePlayer()
         controller.attachPlayer(fake.proxy)
 
         controller.setPlaybackSpeed(0.25f)
-        controller.setRepeatOne(true)
+        controller.setPlaybackMode(PlaybackMode.LoopList)
         assertEquals(0.25f, fake.playbackParameters.speed, 0f)
-        assertEquals(Player.REPEAT_MODE_ONE, fake.repeatMode)
+        assertEquals(Player.REPEAT_MODE_ALL, fake.repeatMode)
+        assertEquals(PlaybackMode.LoopList, controller.playbackMode.value)
+
+        controller.setPlaybackMode(PlaybackMode.StopAfterCurrent)
+        assertEquals(Player.REPEAT_MODE_OFF, fake.repeatMode)
 
         fake.dispatchPlaybackParametersChanged(PlaybackParameters(2f))
-        fake.dispatchRepeatModeChanged(Player.REPEAT_MODE_OFF)
         assertEquals(2f, controller.playbackSpeed.value, 0f)
-        assertFalse(controller.repeatOne.value)
     }
 
     @Test
     fun reattachingOrReleasingDetachesListenerAndReleasesPreviousPlayer() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val first = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
         val second = FakePlayer(playbackState = Player.STATE_BUFFERING, isPlaying = false, playWhenReady = true)
 
@@ -92,12 +96,8 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun currentPositionNormalizesUnsetDurationFiltersIdleAndErrorAndEmitsCheckpoints() {
-        val checkpoints = mutableListOf<PlaybackPosition>()
-        val controller = PlayerController(
-            createPlayer = { _, _ -> error("unused") },
-            onProgressCheckpoint = { checkpoints += it },
-        )
+    fun currentPositionNormalizesUnsetDurationFiltersIdleAndError() {
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val buffering = FakePlayer(
             playbackState = Player.STATE_BUFFERING,
             currentPosition = 0L,
@@ -125,24 +125,18 @@ class PlayerControllerTest {
 
         fake.dispatchIsPlayingChanged(true)
         assertTrue(controller.isPlaying.value)
-        assertTrue(checkpoints.isEmpty())
 
         fake.currentPosition = 48_000L
         fake.dispatchIsPlayingChanged(false)
         assertFalse(controller.isPlaying.value)
-        assertEquals(
-            listOf(PlaybackPosition(positionMs = 48_000L, durationMs = 120_000L, ended = false)),
-            checkpoints,
-        )
 
         fake.currentPosition = 120_000L
         fake.dispatchPlaybackStateChanged(Player.STATE_ENDED)
         assertEquals(
             PlaybackPosition(positionMs = 120_000L, durationMs = 120_000L, ended = true),
-            checkpoints.last(),
+            controller.currentPosition(),
         )
 
-        val countBeforeError = checkpoints.size
         val playingForError = FakePlayer(
             playbackState = Player.STATE_READY,
             currentPosition = 60_000L,
@@ -155,12 +149,11 @@ class PlayerControllerTest {
         playingForError.dispatchPlayerError(error)
         assertNull(controller.currentPosition())
         assertFalse(controller.isPlaying.value)
-        assertEquals(countBeforeError, checkpoints.size)
     }
 
     @Test
     fun restartSeeksToZeroAndStartsPlaybackFromPausedOrEnded() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val paused = FakePlayer(
             playbackState = Player.STATE_READY,
             currentPosition = 60_000L,
@@ -193,7 +186,7 @@ class PlayerControllerTest {
 
     @Test
     fun positionDiscontinuityTickIncreasesMonotonicallyOnAttachCallbackSeekAndRestart() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val fake = FakePlayer(
             playbackState = Player.STATE_READY,
             currentPosition = 12_345L,
@@ -225,7 +218,7 @@ class PlayerControllerTest {
 
     @Test
     fun hasPlayerErrorTracksListenerCallbacksPreexistingErrorAndRelease() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         assertFalse(controller.hasPlayerError.value)
 
         val fake = FakePlayer(playbackState = Player.STATE_READY, isPlaying = true, playWhenReady = true)
@@ -250,7 +243,7 @@ class PlayerControllerTest {
 
     @Test
     fun durationMsPrefersValidPlayerDurationAndFallsBackOtherwise() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         assertEquals(0L, controller.durationMs())
         assertEquals(90_000L, controller.durationMs(90_000L))
 
@@ -264,12 +257,8 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun seekToPreservesPlayWhenReadyClampsBoundsAndEmitsCheckpoints() {
-        val checkpoints = mutableListOf<PlaybackPosition>()
-        val controller = PlayerController(
-            createPlayer = { _, _ -> error("unused") },
-            onProgressCheckpoint = { checkpoints += it },
-        )
+    fun seekToPreservesPlayWhenReadyAndClampsBounds() {
+        val controller = PlayerController(connectPlayer = { error("unused") })
         assertFalse(controller.seekTo(10_000L))
 
         val idlePlayer = FakePlayer(playbackState = Player.STATE_IDLE, currentPosition = 5_000L)
@@ -292,7 +281,6 @@ class PlayerControllerTest {
         assertEquals(42_500L, playingPlayer.currentPosition)
         assertTrue(playingPlayer.playWhenReady)
         assertTrue(controller.positionDiscontinuityTick.value > playingTick)
-        assertEquals(PlaybackPosition(42_500L, 120_000L, ended = false), checkpoints.last())
 
         val pausedPlayer = FakePlayer(
             playbackState = Player.STATE_READY,
@@ -305,12 +293,10 @@ class PlayerControllerTest {
         assertTrue(controller.seekTo(-500L))
         assertEquals(0L, pausedPlayer.currentPosition)
         assertFalse(pausedPlayer.playWhenReady)
-        assertEquals(PlaybackPosition(0L, 120_000L, ended = false), checkpoints.last())
 
         assertTrue(controller.seekTo(200_000L))
         assertEquals(120_000L, pausedPlayer.currentPosition)
         assertFalse(pausedPlayer.playWhenReady)
-        assertEquals(PlaybackPosition(120_000L, 120_000L, ended = true), checkpoints.last())
 
         val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
         pausedPlayer.dispatchPlayerError(error)
@@ -320,11 +306,7 @@ class PlayerControllerTest {
 
     @Test
     fun seekToWithUnknownDurationAllowsPositiveTargetsWithoutMarkingEnded() {
-        val checkpoints = mutableListOf<PlaybackPosition>()
-        val controller = PlayerController(
-            createPlayer = { _, _ -> error("unused") },
-            onProgressCheckpoint = { checkpoints += it },
-        )
+        val controller = PlayerController(connectPlayer = { error("unused") })
         val player = FakePlayer(
             playbackState = Player.STATE_READY,
             duration = C.TIME_UNSET,
@@ -334,12 +316,11 @@ class PlayerControllerTest {
 
         assertTrue(controller.seekTo(95_000L))
         assertEquals(95_000L, player.currentPosition)
-        assertEquals(PlaybackPosition(95_000L, 0L, ended = false), checkpoints.last())
     }
 
     @Test
     fun backgroundLifecycleTracksAutoPauseRespectsExternalControlsAndResetsOnReattach() {
-        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        val controller = PlayerController(connectPlayer = { error("unused") })
         controller.onEnterBackground(allowBackgroundPlayback = false)
         controller.onEnterForeground()
 
@@ -430,6 +411,25 @@ class PlayerControllerTest {
         errored.playWhenReady = false
         controller.onEnterForeground()
         assertFalse(errored.playWhenReady)
+    }
+
+    @Test
+    fun playbackModeMapsRepeatModeAndNextErrorSkipRespectsBoundsAndLoops() {
+        assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.StopAfterCurrent.toMedia3RepeatMode())
+        assertEquals(Player.REPEAT_MODE_ONE, PlaybackMode.RepeatOne.toMedia3RepeatMode())
+        assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.SequentialParts.toMedia3RepeatMode())
+        assertEquals(Player.REPEAT_MODE_ALL, PlaybackMode.LoopParts.toMedia3RepeatMode())
+        assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.SequentialList.toMedia3RepeatMode())
+        assertEquals(Player.REPEAT_MODE_ALL, PlaybackMode.LoopList.toMedia3RepeatMode())
+
+        // 单条队列不跳过
+        assertNull(resolveNextIndexAfterError(0, queueSize = 1, PlaybackMode.LoopList, consecutiveSkips = 0))
+        // 顺序模式到队尾停止
+        assertEquals(2, resolveNextIndexAfterError(1, queueSize = 3, PlaybackMode.SequentialList, consecutiveSkips = 0))
+        assertNull(resolveNextIndexAfterError(2, queueSize = 3, PlaybackMode.SequentialList, consecutiveSkips = 0))
+        // 循环模式到队尾回绕到 0，但连续失败达上限时停止防死循环
+        assertEquals(0, resolveNextIndexAfterError(2, queueSize = 3, PlaybackMode.LoopList, consecutiveSkips = 0))
+        assertNull(resolveNextIndexAfterError(2, queueSize = 3, PlaybackMode.LoopList, consecutiveSkips = 2))
     }
 
     @Test
@@ -526,6 +526,8 @@ class PlayerControllerTest {
                     Unit
                 }
                 "getPlayerError" -> playerError
+                "getCurrentMediaItemIndex" -> 0
+                "getMediaItemCount" -> 0
                 "isCommandAvailable" -> false
                 "seekTo" -> {
                     val oldPos = currentPosition

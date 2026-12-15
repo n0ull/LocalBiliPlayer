@@ -142,4 +142,73 @@ class LibraryGroupTest {
             pickDefaultPartFrom(parts, FakePart::cid, { it.cid in saved }, lastPlayedCid = "c2").cid,
         )
     }
+
+    @Test
+    fun flattenGroupPartsPreservesOrderAndRespectsFilterAndPartTitleSearch() {
+        val g1 = "全流程攻略" to listOf(
+            FakePart(aid = "a1", cid = "c1", pageIndex = 1, partTitle = "开场", matchesFilter = true),
+            FakePart(aid = "a1", cid = "c2", pageIndex = 2, partTitle = "彩蛋", matchesFilter = false),
+            FakePart(aid = "a1", cid = "c3", pageIndex = 3, partTitle = "彩蛋 2", matchesFilter = true),
+        )
+        val g2 = "单集视频" to listOf(
+            FakePart(aid = "a2", cid = "c4", pageIndex = 1, partTitle = "", matchesFilter = true),
+        )
+        val groups = listOf(g1, g2)
+
+        // 无筛选无搜索时按分组与分 P 顺序展平
+        assertEquals(
+            listOf("c1", "c2", "c3", "c4"),
+            flattenGroupParts(
+                groups = groups,
+                titleOf = { it.first },
+                partsOf = { it.second },
+                partTitleOf = FakePart::partTitle,
+                query = "",
+                isFilterActive = false,
+                partMatchesFilter = FakePart::matchesFilter,
+            ).map(FakePart::cid),
+        )
+
+        // 开启筛选时剔除不符合筛选条件的分 P
+        assertEquals(
+            listOf("c1", "c3", "c4"),
+            flattenGroupParts(
+                groups = groups,
+                titleOf = { it.first },
+                partsOf = { it.second },
+                partTitleOf = FakePart::partTitle,
+                query = "",
+                isFilterActive = true,
+                partMatchesFilter = FakePart::matchesFilter,
+            ).map(FakePart::cid),
+        )
+
+        // 仅命中子分 P 标题时，只收录匹配搜索词（且符合筛选）的分 P
+        assertEquals(
+            listOf("c3"),
+            flattenGroupParts(
+                groups = groups,
+                titleOf = { it.first },
+                partsOf = { it.second },
+                partTitleOf = FakePart::partTitle,
+                query = "彩蛋",
+                isFilterActive = true,
+                partMatchesFilter = FakePart::matchesFilter,
+            ).map(FakePart::cid),
+        )
+
+        // 命中主标题时保留该组全部符合筛选的分 P
+        assertEquals(
+            listOf("c1", "c3"),
+            flattenGroupParts(
+                groups = groups,
+                titleOf = { it.first },
+                partsOf = { it.second },
+                partTitleOf = FakePart::partTitle,
+                query = "攻略",
+                isFilterActive = true,
+                partMatchesFilter = FakePart::matchesFilter,
+            ).map(FakePart::cid),
+        )
+    }
 }

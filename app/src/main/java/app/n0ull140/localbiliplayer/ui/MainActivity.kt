@@ -33,7 +33,10 @@ private sealed interface Screen {
     data object Settings : Screen
     data object SubtitleStyle : Screen
     data object Verify : Screen
-    data class Player(val video: VideoItem) : Screen
+    data class Player(
+        val video: VideoItem,
+        val queue: kotlin.collections.List<VideoItem>,
+    ) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -108,7 +111,14 @@ private fun AppNav(
             autoResume = playerSettings.autoResume,
             missingVideoAction = playerSettings.missingVideoAction,
             onOpenSettings = { onScreenChange(Screen.Settings) },
-            onOpenVideo = { video -> onScreenChange(Screen.Player(video)) },
+            onOpenVideo = { video ->
+                onScreenChange(
+                    Screen.Player(
+                        video = video,
+                        queue = listState.buildPlaybackQueueSnapshot(),
+                    ),
+                )
+            },
         )
         Screen.Settings -> SettingsScreen(
             playerSettings = playerSettings,
@@ -125,13 +135,13 @@ private fun AppNav(
         )
         Screen.Verify -> VerifyScreen(repository, onBack = { onScreenChange(Screen.Settings) })
         is Screen.Player -> PlayerScreen(
-            video = current.video,
+            initialVideo = current.video,
+            initialQueue = current.queue,
             repository = repository,
             settings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
-            parts = listState.partsFor(current.video.aid),
-            onSelectPart = { target -> onScreenChange(Screen.Player(target)) },
+            partsForAid = listState::partsFor,
             onMissingVideoRemoved = listState::removeVideo,
             onBack = { onScreenChange(Screen.List) },
         )
