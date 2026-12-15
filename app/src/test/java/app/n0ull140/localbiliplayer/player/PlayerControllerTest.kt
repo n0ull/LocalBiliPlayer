@@ -414,7 +414,7 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun playbackModeMapsRepeatModeAndNextErrorSkipRespectsBoundsAndLoops() {
+    fun playbackModeMapsRepeatModeEffectiveSinglePartAndNextErrorSkipRespectsBoundsAndLoops() {
         assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.StopAfterCurrent.toMedia3RepeatMode())
         assertEquals(Player.REPEAT_MODE_ONE, PlaybackMode.RepeatOne.toMedia3RepeatMode())
         assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.SequentialParts.toMedia3RepeatMode())
@@ -422,6 +422,16 @@ class PlayerControllerTest {
         assertEquals(Player.REPEAT_MODE_OFF, PlaybackMode.SequentialList.toMedia3RepeatMode())
         assertEquals(Player.REPEAT_MODE_ALL, PlaybackMode.LoopList.toMedia3RepeatMode())
 
+        // 单 P 视频不套用分 P 语义
+        assertEquals(PlaybackMode.StopAfterCurrent, PlaybackMode.SequentialParts.effectiveFor(hasMultipleParts = false))
+        assertEquals(PlaybackMode.RepeatOne, PlaybackMode.LoopParts.effectiveFor(hasMultipleParts = false))
+        assertEquals(PlaybackMode.SequentialParts, PlaybackMode.SequentialParts.effectiveFor(hasMultipleParts = true))
+        assertEquals(PlaybackMode.LoopParts, PlaybackMode.LoopParts.effectiveFor(hasMultipleParts = true))
+        assertEquals(PlaybackMode.LoopList, PlaybackMode.LoopList.effectiveFor(hasMultipleParts = false))
+
+        // 非自动连播模式（播完暂停 / 单集循环）报错不自动跳集
+        assertNull(resolveNextIndexAfterError(0, queueSize = 3, PlaybackMode.StopAfterCurrent, consecutiveSkips = 0))
+        assertNull(resolveNextIndexAfterError(0, queueSize = 3, PlaybackMode.RepeatOne, consecutiveSkips = 0))
         // 单条队列不跳过
         assertNull(resolveNextIndexAfterError(0, queueSize = 1, PlaybackMode.LoopList, consecutiveSkips = 0))
         // 顺序模式到队尾停止

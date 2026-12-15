@@ -16,6 +16,7 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,6 +53,7 @@ class PlayerControllerPlayTest {
         val commands = Player.Commands.Builder()
             .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
             .build()
+        val pauseAtEndHistory = mutableListOf<Boolean>()
         val controller = PlayerController(
             connectPlayer = {
                 events += "connect"
@@ -59,29 +61,32 @@ class PlayerControllerPlayTest {
                     .also { created += it }
                     .proxy
             },
+            setPauseAtEnd = { _, enabled -> pauseAtEndHistory += enabled },
             partsForAid = { aid -> fullQueue.filter { it.aid == aid } },
             onProgressCheckpoint = { item, pos -> checkpoints += videoMediaId(item) to pos },
         )
         controller.setPlaybackSpeed(1.5f)
 
-        // 1. 首次播放（默认 StopAfterCurrent）：建立 1 次连接，加载单集并夹紧负起始时间
+        // 1. 首次播放（默认 StopAfterCurrent）：建立 1 次连接，保留完整列表并开启片尾暂停
         controller.play(a1p1, queue = fullQueue, startPositionMs = -500L)
         assertEquals(1, created.size)
         val stub = created.single()
         assertSame(stub.proxy, controller.player.value)
         assertEquals(a1p1, controller.currentVideo.value)
         assertEquals(fullQueue, controller.sessionQueue.value)
-        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
         assertEquals(0, stub.currentMediaItemIndex)
         assertEquals(0L, stub.currentPosition)
         assertEquals(1.5f, stub.playbackParameters.speed, 0f)
         assertEquals(Player.REPEAT_MODE_OFF, stub.repeatMode)
+        assertTrue(pauseAtEndHistory.last())
 
-        // 2. 切到列表循环：不重建连接、不调用 setMediaItems，直接用 addMediaItems 补齐其余项
+        // 2. 切到列表循环：完整列表已在时间线内，零重载零改动，关闭片尾暂停
         val setCountBeforeModeSwitch = stub.setMediaItemsCalls
         controller.setPlaybackMode(PlaybackMode.LoopList)
         assertEquals(setCountBeforeModeSwitch, stub.setMediaItemsCalls)
         assertEquals(Player.REPEAT_MODE_ALL, stub.repeatMode)
+        assertFalse(pauseAtEndHistory.last())
         assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
         assertEquals(0, stub.currentMediaItemIndex)
 
@@ -95,22 +100,29 @@ class PlayerControllerPlayTest {
         assertEquals(a2p1, controller.currentVideo.value)
         assertEquals("a_1_c_1" to PlaybackPosition(35_000L, 120_000L, ended = false), checkpoints.last())
 
-        // 4. 切回分 P 连播（当前为单 P a_2）：保留当前播放项并移除前后多余条目，不重连不重载
+        // 4. 在单 P 视频 a_2 上切到分 P 连播：按单集播完暂停生效，保留完整列表并开启片尾暂停
         controller.setPlaybackMode(PlaybackMode.SequentialParts)
         assertEquals(setCountBeforeModeSwitch, stub.setMediaItemsCalls)
         assertEquals(Player.REPEAT_MODE_OFF, stub.repeatMode)
-        assertEquals(listOf("a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
-        assertEquals(0, stub.currentMediaItemIndex)
-
-        // 5. 切回列表连播并模拟后台自动连播切集：旧视频落盘 ended=true，currentVideo 跟随切到下一集
-        controller.setPlaybackMode(PlaybackMode.SequentialList)
+        assertTrue(pauseAtEndHistory.last())
         assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
         assertEquals(2, stub.currentMediaItemIndex)
+
+        // 5. 切回多 P 视频 a_1（仍为分 P 连播）：时间线收拢为 a_1 的分 P 列表，关闭片尾暂停
+        controller.selectVideo(a1p1, startPositionMs = 0L)
+        assertFalse(pauseAtEndHistory.last())
+        assertEquals(listOf("a_1_c_1", "a_1_c_2"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
+
+        // 6. 切回列表连播并模拟后台自动连播切集：旧视频落盘 ended=true，currentVideo 跟随切到下一集
+        controller.setPlaybackMode(PlaybackMode.SequentialList)
+        assertEquals(listOf("a_1_c_1", "a_1_c_2", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(0, stub.currentMediaItemIndex)
         stub.dispatchAutoTransition(fromIndex = 1, toIndex = 2, oldPosMs = 119_500L)
         assertEquals("a_1_c_2" to PlaybackPosition(120_000L, 120_000L, ended = true), checkpoints.last())
         assertEquals(a2p1, controller.currentVideo.value)
 
-        // 6. 移除非当前失效条目：同步更新 sessionQueue 与播放器时间线
+        // 7. 移除非当前失效条目：同步更新 sessionQueue 与播放器时间线
         controller.removeFromQueue(a1p2)
         assertEquals(listOf(a1p1, a2p1), controller.sessionQueue.value)
         assertEquals(listOf("a_1_c_1", "a_2_c_3"), stub.mediaItems.map(MediaItem::mediaId))
@@ -248,38 +260,103 @@ class PlayerControllerPlayTest {
     }
 
     @Test
-    fun singleVideoHeadsetSwitchInListStepsThroughSessionQueueAndRestartsAfterThreshold() = runBlocking {
+    fun stopAtEndAwarePlayerReplaysCurrentOnPlayAndStartsNextOnSeekToNext() {
         val events = mutableListOf<String>()
-        val v1 = video(aid = "a_1", cid = "c_1", pageIndex = 1)
-        val v2 = video(aid = "a_2", cid = "c_2", pageIndex = 1)
-        val stub = StubPlayer(tag = "single_step", events = events)
-        var capturedStep: ((Int) -> Unit)? = null
-        val controller = PlayerController(
-            connectPlayer = { onStep ->
-                capturedStep = onStep
-                stub.proxy
-            },
-            initialPlaybackMode = PlaybackMode.StopAfterCurrent,
-        )
+        val listeners = mutableListOf<Player.Listener>()
+        var pauseAtEnd = false
+        val fakeExoPlayer = Proxy.newProxyInstance(
+            ExoPlayer::class.java.classLoader,
+            arrayOf(ExoPlayer::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "addListener" -> {
+                    listeners += args[0] as Player.Listener
+                    Unit
+                }
+                "removeListener" -> {
+                    listeners -= args[0] as Player.Listener
+                    Unit
+                }
+                "setPauseAtEndOfMediaItems" -> {
+                    pauseAtEnd = args[0] as Boolean
+                    Unit
+                }
+                "seekToDefaultPosition" -> {
+                    events += "seekToDefaultPosition"
+                    Unit
+                }
+                "play" -> {
+                    events += "play"
+                    Unit
+                }
+                "setPlayWhenReady" -> {
+                    events += "setPlayWhenReady:${args[0]}"
+                    Unit
+                }
+                "seekForward" -> {
+                    events += "seekForward"
+                    Unit
+                }
+                "seekToNext" -> {
+                    events += "seekToNext"
+                    Unit
+                }
+                "release" -> {
+                    events += "release"
+                    Unit
+                }
+                else -> throw UnsupportedOperationException("Unexpected ExoPlayer method: ${method.name}")
+            }
+        } as ExoPlayer
 
-        controller.play(v1, queue = listOf(v1, v2))
-        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+        val wrapped = StopAtEndAwarePlayer(fakeExoPlayer)
+        wrapped.setPauseAtEndEnabled(true)
+        assertTrue(pauseAtEnd)
 
-        // 单集模式下按列表切下一集：保持单集模式，时间线替换为 v2
-        requireNotNull(capturedStep).invoke(1)
-        assertEquals(v2, controller.currentVideo.value)
-        assertEquals(listOf("a_2_c_2"), stub.mediaItems.map(MediaItem::mediaId))
-        assertEquals(PlaybackMode.StopAfterCurrent, controller.playbackMode.value)
+        // 1. 播完自动停在片尾后按 play() -> 先回到本集开头再播
+        listeners.toList().forEach {
+            it.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        wrapped.play()
+        assertEquals(listOf("seekToDefaultPosition", "play"), events)
 
-        // 超过 3 秒按上一集先回到本集开头，3 秒内再按上一集切回 v1
-        stub.currentPosition = 10_000L
-        requireNotNull(capturedStep).invoke(-1)
-        assertEquals(v2, controller.currentVideo.value)
-        assertEquals(0L, stub.currentPosition)
+        // 2. 再次停在片尾后按 setPlayWhenReady(true) -> 同样先回开头再播
+        events.clear()
+        listeners.toList().forEach {
+            it.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        wrapped.playWhenReady = true
+        assertEquals(listOf("seekToDefaultPosition", "setPlayWhenReady:true"), events)
 
-        requireNotNull(capturedStep).invoke(-1)
-        assertEquals(v1, controller.currentVideo.value)
-        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+        // 3. 停在片尾后按 seekForward() -> 忽略，不越界切集；再按 seekToNext() -> 直接切到下一集并起播
+        events.clear()
+        listeners.toList().forEach {
+            it.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        wrapped.seekForward()
+        assertTrue(events.isEmpty())
+        wrapped.seekToNext()
+        assertEquals(listOf("seekToNext", "play"), events)
+
+        // 4. 非片尾暂停态下 seekForward() 正常透传
+        events.clear()
+        wrapped.seekForward()
+        assertEquals(listOf("seekForward"), events)
+
+        // 4. 停在片尾后手动拖动进度条再按 play() -> 不回开头，直接继续播
+        events.clear()
+        listeners.toList().forEach {
+            it.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        }
+        val pos = Player.PositionInfo(null, 0, null, null, 0, 30_000L, 30_000L, 0, 0)
+        listeners.toList().forEach {
+            it.onPositionDiscontinuity(pos, pos, Player.DISCONTINUITY_REASON_SEEK)
+        }
+        wrapped.play()
+        assertEquals(listOf("play"), events)
+
+        wrapped.release()
+        assertTrue(listeners.isEmpty())
     }
 
     private suspend fun awaitCondition(timeoutMs: Long = 2_000L, predicate: suspend () -> Boolean) {

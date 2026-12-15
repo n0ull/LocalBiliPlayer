@@ -68,12 +68,12 @@ class PlayerSettingsTest {
         assertEquals(PlaybackScope.List, PlaybackMode.LoopList.scope)
         assertTrue(PlaybackMode.LoopList.loops)
 
-        SingleVideoHeadsetAction.entries.forEach { action ->
-            assertEquals(action, parseSettingEnum(action.name, SingleVideoHeadsetAction.QueueOnly))
+        HeadsetButtonAction.entries.forEach { action ->
+            assertEquals(action, parseSettingEnum(action.name, HeadsetButtonAction.SwitchTrack))
         }
         assertEquals(
-            SingleVideoHeadsetAction.QueueOnly,
-            parseSettingEnum("invalid", SingleVideoHeadsetAction.QueueOnly),
+            HeadsetButtonAction.SwitchTrack,
+            parseSettingEnum("invalid", HeadsetButtonAction.SwitchTrack),
         )
     }
 }

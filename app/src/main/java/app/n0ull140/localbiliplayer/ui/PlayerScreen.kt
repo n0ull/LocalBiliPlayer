@@ -127,12 +127,14 @@ import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.AudioTracksState
 import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
+import app.n0ull140.localbiliplayer.player.PlaybackScope
 import app.n0ull140.localbiliplayer.player.PlayerController
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import app.n0ull140.localbiliplayer.player.SubtitleStyleState
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+import app.n0ull140.localbiliplayer.player.effectiveFor
 import app.n0ull140.localbiliplayer.player.isSameVideo
 import app.n0ull140.localbiliplayer.player.videoMediaId
 import kotlinx.coroutines.CoroutineStart
@@ -411,7 +413,7 @@ fun PlayerScreen(
                     // 顶栏与 Media3 控制栏保持同步显隐。
                     setControllerAnimationEnabled(false)
                     setShowPreviousButton(false)
-                    setShowNextButton(false)
+                    setShowNextButton(true)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setErrorMessageProvider { error ->
                         val message = when (error.errorCode) {
@@ -650,6 +652,7 @@ private fun ColumnScope.PlaybackPanelContent(
     positionDiscontinuityTick: Int,
     onSelectVideo: (VideoItem) -> Unit,
 ) {
+    val effectivePlaybackMode = playbackMode.effectiveFor(hasMultipleParts)
     when (panel) {
         PlaybackPanel.More -> {
             if (state.canSeek) {
@@ -673,7 +676,7 @@ private fun ColumnScope.PlaybackPanelContent(
                 }
             }
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
-            MenuRow("播放模式", trailing = playbackMode.label) {
+            MenuRow("播放模式", trailing = effectivePlaybackMode.label) {
                 state.openPanel(PlaybackPanel.PlaybackMode)
             }
             MenuRow(
@@ -682,11 +685,18 @@ private fun ColumnScope.PlaybackPanelContent(
                 onClick = onToggleBackgroundPlayback,
             )
         }
-        PlaybackPanel.PlaybackMode -> PlaybackMode.entries.forEach { mode ->
-            MenuRadioRow(mode.label, selected = mode == playbackMode) {
-                controller.setPlaybackMode(mode)
-                settings.playbackMode = mode
-                state.dismissPanel()
+        PlaybackPanel.PlaybackMode -> {
+            val availableModes = if (hasMultipleParts) {
+                PlaybackMode.entries
+            } else {
+                PlaybackMode.entries.filter { it.scope != PlaybackScope.Parts }
+            }
+            availableModes.forEach { mode ->
+                MenuRadioRow(mode.label, selected = mode == effectivePlaybackMode) {
+                    controller.setPlaybackMode(mode)
+                    settings.playbackMode = mode
+                    state.dismissPanel()
+                }
             }
         }
         PlaybackPanel.Media -> {

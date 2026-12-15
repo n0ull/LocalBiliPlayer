@@ -12,8 +12,10 @@ import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,6 +27,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import app.n0ull140.localbiliplayer.model.VideoItem
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -37,6 +40,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var stopAtEndPlayer: StopAtEndAwarePlayer? = null
     private var headsetButtonHandler: HeadsetButtonHandler? = null
     private var playerSettings: PlayerSettings? = null
 
@@ -57,8 +61,7 @@ class PlaybackService : MediaSessionService() {
                     executeHeadsetAction(
                         player = player,
                         action = action,
-                        singleVideoAction = settings.singleVideoHeadsetAction,
-                        onStepInSessionQueue = ::broadcastHeadsetStep,
+                        buttonAction = settings.headsetButtonAction,
                     )
                 }
             },
@@ -67,14 +70,16 @@ class PlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val player = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(BiliMediaSourceFactory(this))
             .setAudioAttributes(audioAttributes, true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        val sessionPlayer = StopAtEndAwarePlayer(exoPlayer)
+        stopAtEndPlayer = sessionPlayer
 
-        val builder = MediaSession.Builder(this, player)
+        val builder = MediaSession.Builder(this, sessionPlayer)
             .setCallback(sessionCallback)
         createSessionActivityPendingIntent()?.let(builder::setSessionActivity)
         val session = builder.build()
@@ -91,6 +96,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         headsetButtonHandler?.cancel()
         headsetButtonHandler = null
+        stopAtEndPlayer = null
         mediaSession?.run {
             player.release()
             release()
@@ -111,6 +117,33 @@ class PlaybackService : MediaSessionService() {
     }
 
     private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(ACTION_SET_PAUSE_AT_END, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == ACTION_SET_PAUSE_AT_END) {
+                val enabled = args.getBoolean(EXTRA_PAUSE_AT_END, false)
+                stopAtEndPlayer?.setPauseAtEndEnabled(enabled)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -131,15 +164,13 @@ class PlaybackService : MediaSessionService() {
                 else -> null
             }
             if (dedicatedStepAction != null) {
-                val player = mediaSession.player
-                val singleAction = playerSettings?.singleVideoHeadsetAction ?: SingleVideoHeadsetAction.QueueOnly
-                if (player.mediaItemCount <= 1 && singleAction != SingleVideoHeadsetAction.QueueOnly) {
+                val buttonAction = playerSettings?.headsetButtonAction ?: HeadsetButtonAction.SwitchTrack
+                if (buttonAction != HeadsetButtonAction.SwitchTrack) {
                     if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
                         executeHeadsetAction(
-                            player = player,
+                            player = mediaSession.player,
                             action = dedicatedStepAction,
-                            singleVideoAction = singleAction,
-                            onStepInSessionQueue = ::broadcastHeadsetStep,
+                            buttonAction = buttonAction,
                         )
                     }
                     return true
@@ -153,12 +184,105 @@ class PlaybackService : MediaSessionService() {
             ) == true
         }
     }
+}
 
-    private fun broadcastHeadsetStep(delta: Int) {
-        val session = mediaSession ?: return
-        val command = SessionCommand(ACTION_HEADSET_STEP_QUEUE, Bundle.EMPTY)
-        val args = Bundle().apply { putInt(EXTRA_HEADSET_STEP_DELTA, delta) }
-        session.broadcastCustomCommand(command, args)
+/**
+ * 包装 [ExoPlayer] 以支持「播完暂停」模式下的完整队列体验：
+ * 播完单集自动停在片尾（不自动跳下一集），此时按播放键重播本集，按上下曲则直接切集并开始播放。
+ */
+@UnstableApi
+internal class StopAtEndAwarePlayer(
+    private val exoPlayer: ExoPlayer,
+) : ForwardingPlayer(exoPlayer) {
+
+    @Volatile
+    private var pausedAtItemEnd = false
+
+    private val internalListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                pausedAtItemEnd = true
+            } else if (playWhenReady) {
+                pausedAtItemEnd = false
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            pausedAtItemEnd = false
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            pausedAtItemEnd = false
+        }
+    }
+
+    init {
+        exoPlayer.addListener(internalListener)
+    }
+
+    fun setPauseAtEndEnabled(enabled: Boolean) {
+        exoPlayer.pauseAtEndOfMediaItems = enabled
+        if (!enabled) {
+            pausedAtItemEnd = false
+        }
+    }
+
+    override fun play() {
+        if (pausedAtItemEnd) {
+            pausedAtItemEnd = false
+            super.seekToDefaultPosition()
+        }
+        super.play()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (playWhenReady && pausedAtItemEnd) {
+            pausedAtItemEnd = false
+            super.seekToDefaultPosition()
+        }
+        super.setPlayWhenReady(playWhenReady)
+    }
+
+    override fun seekForward() {
+        if (pausedAtItemEnd) return
+        super.seekForward()
+    }
+
+    override fun seekToNext() {
+        val shouldStart = pausedAtItemEnd
+        pausedAtItemEnd = false
+        super.seekToNext()
+        if (shouldStart) super.play()
+    }
+
+    override fun seekToNextMediaItem() {
+        val shouldStart = pausedAtItemEnd
+        pausedAtItemEnd = false
+        super.seekToNextMediaItem()
+        if (shouldStart) super.play()
+    }
+
+    override fun seekToPrevious() {
+        val shouldStart = pausedAtItemEnd
+        pausedAtItemEnd = false
+        super.seekToPrevious()
+        if (shouldStart) super.play()
+    }
+
+    override fun seekToPreviousMediaItem() {
+        val shouldStart = pausedAtItemEnd
+        pausedAtItemEnd = false
+        super.seekToPreviousMediaItem()
+        if (shouldStart) super.play()
+    }
+
+    override fun release() {
+        exoPlayer.removeListener(internalListener)
+        super.release()
     }
 }
 
@@ -234,5 +358,5 @@ internal fun MediaItem.extractAudioUri(): Uri? =
 
 private const val EXTRA_AUDIO_URI = "app.n0ull140.localbiliplayer.extra.AUDIO_URI"
 internal const val EXTRA_PLATFORM_SESSION_TOKEN = "app.n0ull140.localbiliplayer.extra.PLATFORM_SESSION_TOKEN"
-internal const val ACTION_HEADSET_STEP_QUEUE = "app.n0ull140.localbiliplayer.action.HEADSET_STEP_QUEUE"
-internal const val EXTRA_HEADSET_STEP_DELTA = "delta"
+internal const val ACTION_SET_PAUSE_AT_END = "app.n0ull140.localbiliplayer.action.SET_PAUSE_AT_END"
+internal const val EXTRA_PAUSE_AT_END = "pauseAtEnd"

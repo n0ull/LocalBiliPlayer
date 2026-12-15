@@ -110,11 +110,10 @@ class HeadsetButtonHandlerTest {
     }
 
     @Test
-    fun executeHeadsetActionRespectsPlayPauseEndedIdleAndSingleVideoOptions() {
+    fun executeHeadsetActionAppliesGlobalButtonActionAcrossPlayPauseAndSeek() {
         val events = mutableListOf<String>()
         var playbackState = Player.STATE_READY
         var playWhenReady = true
-        var mediaItemCount = 3
         val availableCommands = mutableSetOf(
             Player.COMMAND_PLAY_PAUSE,
             Player.COMMAND_PREPARE,
@@ -131,7 +130,6 @@ class HeadsetButtonHandlerTest {
             when (method.name) {
                 "getPlaybackState" -> playbackState
                 "getPlayWhenReady" -> playWhenReady
-                "getMediaItemCount" -> mediaItemCount
                 "isCommandAvailable" -> (args[0] as Int) in availableCommands
                 "pause" -> {
                     playWhenReady = false
@@ -184,32 +182,16 @@ class HeadsetButtonHandlerTest {
         playbackState = Player.STATE_ENDED
         playWhenReady = true
         executeHeadsetAction(player, HeadsetAction.TogglePlayPause)
-        // 多集队列下无论单集配置如何，上下曲都走时间线切换
-        executeHeadsetAction(player, HeadsetAction.Next, SingleVideoHeadsetAction.SeekIncrement)
-        executeHeadsetAction(player, HeadsetAction.Previous, SingleVideoHeadsetAction.SwitchInList)
 
-        // 单集队列下按 SingleVideoHeadsetAction 分发
-        mediaItemCount = 1
-        executeHeadsetAction(player, HeadsetAction.Next, SingleVideoHeadsetAction.QueueOnly)
-        executeHeadsetAction(player, HeadsetAction.Previous, SingleVideoHeadsetAction.QueueOnly)
-        executeHeadsetAction(player, HeadsetAction.Next, SingleVideoHeadsetAction.SeekIncrement)
-        executeHeadsetAction(player, HeadsetAction.Previous, SingleVideoHeadsetAction.SeekIncrement)
-        executeHeadsetAction(
-            player = player,
-            action = HeadsetAction.Next,
-            singleVideoAction = SingleVideoHeadsetAction.SwitchInList,
-            onStepInSessionQueue = { delta -> events += "step:$delta" },
-        )
-        executeHeadsetAction(
-            player = player,
-            action = HeadsetAction.Previous,
-            singleVideoAction = SingleVideoHeadsetAction.SwitchInList,
-            onStepInSessionQueue = { delta -> events += "step:$delta" },
-        )
+        // 全局二选一：切换上下集 / 快进快退
+        executeHeadsetAction(player, HeadsetAction.Next, HeadsetButtonAction.SwitchTrack)
+        executeHeadsetAction(player, HeadsetAction.Previous, HeadsetButtonAction.SwitchTrack)
+        executeHeadsetAction(player, HeadsetAction.Next, HeadsetButtonAction.SeekIncrement)
+        executeHeadsetAction(player, HeadsetAction.Previous, HeadsetButtonAction.SeekIncrement)
 
         // 命令不可用时不触发非法调用
         availableCommands.remove(Player.COMMAND_SEEK_TO_NEXT)
-        executeHeadsetAction(player, HeadsetAction.Next, SingleVideoHeadsetAction.QueueOnly)
+        executeHeadsetAction(player, HeadsetAction.Next, HeadsetButtonAction.SwitchTrack)
 
         assertEquals(
             listOf(
@@ -221,12 +203,8 @@ class HeadsetButtonHandlerTest {
                 "play",
                 "seekToNext",
                 "seekToPrevious",
-                "seekToNext",
-                "seekToPrevious",
                 "seekForward",
                 "seekBack",
-                "step:1",
-                "step:-1",
             ),
             events,
         )

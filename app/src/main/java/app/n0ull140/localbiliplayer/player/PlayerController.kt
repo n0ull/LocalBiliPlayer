@@ -16,12 +16,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionError
-import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import app.n0ull140.localbiliplayer.model.VideoItem
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,8 +63,9 @@ data class AudioTracksState(
  */
 @UnstableApi
 class PlayerController internal constructor(
-    private val connectPlayer: suspend (onHeadsetStep: (Int) -> Unit) -> Player,
+    private val connectPlayer: suspend () -> Player,
     private val releasePlayer: (Player) -> Unit = Player::release,
+    private val setPauseAtEnd: (Player, Boolean) -> Unit = { _, _ -> },
     private val partsForAid: (String) -> List<VideoItem> = { emptyList() },
     private val onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
     private val onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
@@ -82,8 +79,9 @@ class PlayerController internal constructor(
         onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
         onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
     ) : this(
-        connectPlayer = { onHeadsetStep -> connectSessionPlayer(context, onHeadsetStep) },
+        connectPlayer = { connectSessionPlayer(context) },
         releasePlayer = ::stopAndReleasePlayer,
+        setPauseAtEnd = ::sendPauseAtEndCommand,
         partsForAid = partsForAid,
         onProgressCheckpoint = onProgressCheckpoint,
         onItemPlaybackError = onItemPlaybackError,
@@ -194,6 +192,12 @@ class PlayerController internal constructor(
             _currentVideo.value = resolved
             _hasPlayerError.value = false
             _positionDiscontinuityTick.value++
+            val current = _player.value ?: return
+            applyParameters(current)
+            val targetQueue = resolveActiveQueueFor(resolved, _playbackMode.value)
+            if (!sameVideoSequence(activeQueue, targetQueue)) {
+                syncPlayerQueueKeepingCurrent(current, targetQueue, resolved)
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -243,28 +247,7 @@ class PlayerController internal constructor(
             play(target, _sessionQueue.value, startPositionMs)
             return
         }
-        switchToVideoOnPlayer(existing, target, startPositionMs)
-    }
 
-    /** 单集队列下按当前会话列表切上一集/下一集（由耳机上下曲在 SwitchInList 设置下触发）。 */
-    internal fun stepInSessionQueue(delta: Int) {
-        if (delta == 0) return
-        val existing = _player.value ?: return
-        val current = _currentVideo.value ?: return
-        val queue = _sessionQueue.value
-        val currentIndex = queue.indexOfFirst { it.isSameVideo(current) }
-        if (delta < 0 && (existing.currentPosition > existing.maxSeekToPreviousPosition || currentIndex <= 0)) {
-            existing.seekTo(0L)
-            _positionDiscontinuityTick.value++
-            return
-        }
-        val targetIndex = currentIndex + delta
-        if (currentIndex < 0 || targetIndex !in queue.indices) return
-        emitCurrentCheckpoint()
-        switchToVideoOnPlayer(existing, queue[targetIndex], startPositionMs = 0L)
-    }
-
-    private fun switchToVideoOnPlayer(existing: Player, target: VideoItem, startPositionMs: Long) {
         _currentVideo.value = target
         consecutiveErrorSkips = 0
         _hasPlayerError.value = false
@@ -277,6 +260,7 @@ class PlayerController internal constructor(
             existing.playerError == null &&
             existing.playbackState != Player.STATE_IDLE
         if (canSeekInPlace) {
+            applyParameters(existing)
             existing.seekTo(targetIndex, clampedStartMs)
             existing.playWhenReady = true
             _positionDiscontinuityTick.value++
@@ -428,14 +412,11 @@ class PlayerController internal constructor(
         }
     }
 
-    /** 切换播放模式：同步更新 Media3 循环模式，并在不打断当前播放的前提下调整队列。 */
+    /** 切换播放模式：同步更新 Media3 循环模式与片尾暂停，并在不打断当前播放的前提下调整队列。 */
     fun setPlaybackMode(mode: PlaybackMode) {
         _playbackMode.value = mode
         val current = _player.value ?: return
-        val targetRepeat = mode.toMedia3RepeatMode()
-        if (current.repeatMode != targetRepeat) {
-            current.repeatMode = targetRepeat
-        }
+        applyParameters(current)
         val video = _currentVideo.value ?: return
         val targetQueue = resolveActiveQueueFor(video, mode)
         if (sameVideoSequence(activeQueue, targetQueue)) return
@@ -486,7 +467,7 @@ class PlayerController internal constructor(
     private suspend fun ensureConnected(): Player? {
         _player.value?.let { return it }
         val connected = try {
-            connectPlayer(::stepInSessionQueue)
+            connectPlayer()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -568,7 +549,7 @@ class PlayerController internal constructor(
             resolveNextIndexAfterError(
                 currentIndex = currentIndex,
                 queueSize = activeQueue.size,
-                mode = _playbackMode.value,
+                mode = effectiveModeFor(failedVideo),
                 consecutiveSkips = consecutiveErrorSkips,
             )
         } else {
@@ -637,15 +618,25 @@ class PlayerController internal constructor(
         player.isCommandAvailable(Player.COMMAND_GET_TRACKS) &&
             player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
 
+    private fun effectiveModeFor(video: VideoItem?): PlaybackMode {
+        val currentMode = _playbackMode.value
+        if (video == null) return currentMode
+        val parts = partsForAid(video.aid)
+        val hasMultipleParts = parts.size > 1 && parts.any { it.isSameVideo(video) }
+        return currentMode.effectiveFor(hasMultipleParts)
+    }
+
     private fun applyParameters(target: Player) {
         val speed = _playbackSpeed.value
         if (target.playbackParameters.speed != speed) {
             target.playbackParameters = target.playbackParameters.withSpeed(speed)
         }
-        val targetRepeat = _playbackMode.value.toMedia3RepeatMode()
+        val effectiveMode = effectiveModeFor(_currentVideo.value)
+        val targetRepeat = effectiveMode.toMedia3RepeatMode()
         if (target.repeatMode != targetRepeat) {
             target.repeatMode = targetRepeat
         }
+        setPauseAtEnd(target, effectiveMode == PlaybackMode.StopAfterCurrent)
     }
 }
 
@@ -657,17 +648,28 @@ internal fun VideoItem.isSameVideo(other: VideoItem): Boolean =
 internal fun normalizeSessionQueue(video: VideoItem, queue: List<VideoItem>): List<VideoItem> =
     if (queue.any { it.isSameVideo(video) }) queue else listOf(video) + queue
 
+/** 单 P 视频在用户心智中是单个视频而非分 P，分 P 模式按对应单集语义生效。 */
+internal fun PlaybackMode.effectiveFor(hasMultipleParts: Boolean): PlaybackMode = when {
+    hasMultipleParts -> this
+    this == PlaybackMode.SequentialParts -> PlaybackMode.StopAfterCurrent
+    this == PlaybackMode.LoopParts -> PlaybackMode.RepeatOne
+    else -> this
+}
+
 internal fun resolvePlaybackQueue(
     mode: PlaybackMode,
     currentVideo: VideoItem,
     currentParts: List<VideoItem>,
     sessionQueue: List<VideoItem>,
-): List<VideoItem> = when (mode.scope) {
-    PlaybackScope.Single -> listOf(currentVideo)
-    PlaybackScope.Parts -> currentParts.takeIf { parts -> parts.any { it.isSameVideo(currentVideo) } }
-        ?: listOf(currentVideo)
-    PlaybackScope.List -> sessionQueue.takeIf { queue -> queue.any { it.isSameVideo(currentVideo) } }
-        ?: listOf(currentVideo)
+): List<VideoItem> {
+    val hasMultipleParts = currentParts.size > 1 && currentParts.any { it.isSameVideo(currentVideo) }
+    val effectiveMode = mode.effectiveFor(hasMultipleParts)
+    return when (effectiveMode.scope) {
+        PlaybackScope.Parts -> currentParts
+        PlaybackScope.Single, PlaybackScope.List ->
+            sessionQueue.takeIf { queue -> queue.any { it.isSameVideo(currentVideo) } }
+                ?: listOf(currentVideo)
+    }
 }
 
 internal fun PlaybackMode.toMedia3RepeatMode(): Int = when {
@@ -682,6 +684,7 @@ internal fun resolveNextIndexAfterError(
     mode: PlaybackMode,
     consecutiveSkips: Int,
 ): Int? {
+    if (mode.scope == PlaybackScope.Single) return null
     if (queueSize <= 1 || currentIndex !in 0 until queueSize) return null
     if (consecutiveSkips >= queueSize - 1) return null
     if (currentIndex + 1 < queueSize) return currentIndex + 1
@@ -697,11 +700,16 @@ private fun sameVideoSequence(first: List<VideoItem>, second: List<VideoItem>): 
 }
 
 @UnstableApi
-private suspend fun connectSessionPlayer(
-    context: Context,
-    onHeadsetStep: (Int) -> Unit,
-): MediaController {
-    val controller = connectMediaController(context, onHeadsetStep)
+private fun sendPauseAtEndCommand(player: Player, enabled: Boolean) {
+    val controller = player as? MediaController ?: return
+    val command = SessionCommand(ACTION_SET_PAUSE_AT_END, Bundle.EMPTY)
+    val args = Bundle().apply { putBoolean(EXTRA_PAUSE_AT_END, enabled) }
+    controller.sendCustomCommand(command, args)
+}
+
+@UnstableApi
+private suspend fun connectSessionPlayer(context: Context): MediaController {
+    val controller = connectMediaController(context)
     if (controller.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
         controller.trackSelectionParameters = controller.trackSelectionParameters
             .buildUpon()
@@ -713,29 +721,10 @@ private suspend fun connectSessionPlayer(
 }
 
 @UnstableApi
-private suspend fun connectMediaController(
-    context: Context,
-    onHeadsetStep: (Int) -> Unit,
-): MediaController {
+private suspend fun connectMediaController(context: Context): MediaController {
     val appContext = context.applicationContext
     val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-    val listener = object : MediaController.Listener {
-        override fun onCustomCommand(
-            controller: MediaController,
-            command: SessionCommand,
-            args: Bundle,
-        ): ListenableFuture<SessionResult> {
-            if (command.customAction == ACTION_HEADSET_STEP_QUEUE) {
-                val delta = args.getInt(EXTRA_HEADSET_STEP_DELTA, 0)
-                if (delta != 0) onHeadsetStep(delta)
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-            return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
-        }
-    }
-    val future = MediaController.Builder(appContext, token)
-        .setListener(listener)
-        .buildAsync()
+    val future = MediaController.Builder(appContext, token).buildAsync()
     return suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation {
             MediaController.releaseFuture(future)

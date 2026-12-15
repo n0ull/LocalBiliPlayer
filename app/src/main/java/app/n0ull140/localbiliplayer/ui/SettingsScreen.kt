@@ -33,13 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import app.n0ull140.localbiliplayer.player.HeadsetButtonAction
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
-import app.n0ull140.localbiliplayer.player.SingleVideoHeadsetAction
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
 
 private data class Choice(
@@ -118,10 +118,10 @@ fun SettingsScreen(
             hint = "播放页切换会同步记住",
         ),
         SettingItem(
-            title = "单集时耳机上下曲",
-            options = SingleVideoHeadsetAction.entries.map { action ->
-                Choice(action.label, selected = action == playerSettings.singleVideoHeadsetAction) {
-                    playerSettings.singleVideoHeadsetAction = action
+            title = "耳机线控设置",
+            options = HeadsetButtonAction.entries.map { action ->
+                Choice(action.label, selected = action == playerSettings.headsetButtonAction) {
+                    playerSettings.headsetButtonAction = action
                 }
             },
         ),

@@ -15,11 +15,10 @@ internal enum class HeadsetAction {
 /**
  * 解析有线单键耳机（KEYCODE_HEADSETHOOK）的 1/2/3 击手势：
  * - 单击：播放 / 暂停（播完态从头播放）
- * - 双击：下一集
- * - 三击：上一集（达上限后立即触发，不再等待超时）
+ * - 双击：映射为耳机「下一曲 / 快进」动作
+ * - 三击：映射为耳机「上一曲 / 快退」动作（达上限后立即触发，不再等待超时）
  *
- * 其余专用媒体键（如蓝牙耳机发出的 NEXT / PREVIOUS / PLAY / PAUSE / PLAY_PAUSE / FAST_FORWARD / REWIND）
- * 返回 false，交由 Media3 默认分发以保持零延迟。
+ * 其余专用媒体键返回 false，按全局设置由服务层或 Media3 零延迟分发。
  */
 internal class HeadsetButtonHandler(
     private val multiTapTimeoutMs: Long = DEFAULT_HEADSET_MULTI_TAP_TIMEOUT_MS,
@@ -76,12 +75,11 @@ internal fun isHeadsetMediaKey(keyCode: Int): Boolean = when (keyCode) {
     else -> false
 }
 
-/** 将耳机线控动作映射到 Media3 Player 命令，单集队列时按设置项决定上下曲行为。 */
+/** 按全局耳机线控设置将动作映射到 Media3 Player 命令。 */
 internal fun executeHeadsetAction(
     player: Player,
     action: HeadsetAction,
-    singleVideoAction: SingleVideoHeadsetAction = SingleVideoHeadsetAction.QueueOnly,
-    onStepInSessionQueue: (delta: Int) -> Unit = {},
+    buttonAction: HeadsetButtonAction = HeadsetButtonAction.SwitchTrack,
 ) {
     when (action) {
         HeadsetAction.TogglePlayPause -> {
@@ -113,42 +111,28 @@ internal fun executeHeadsetAction(
                 }
             }
         }
-        HeadsetAction.Next -> {
-            if (player.mediaItemCount <= 1) {
-                when (singleVideoAction) {
-                    SingleVideoHeadsetAction.QueueOnly -> {
-                        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
-                            player.seekToNext()
-                        }
-                    }
-                    SingleVideoHeadsetAction.SeekIncrement -> {
-                        if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
-                            player.seekForward()
-                        }
-                    }
-                    SingleVideoHeadsetAction.SwitchInList -> onStepInSessionQueue(1)
+        HeadsetAction.Next -> when (buttonAction) {
+            HeadsetButtonAction.SwitchTrack -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
+                    player.seekToNext()
                 }
-            } else if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) {
-                player.seekToNext()
+            }
+            HeadsetButtonAction.SeekIncrement -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) {
+                    player.seekForward()
+                }
             }
         }
-        HeadsetAction.Previous -> {
-            if (player.mediaItemCount <= 1) {
-                when (singleVideoAction) {
-                    SingleVideoHeadsetAction.QueueOnly -> {
-                        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
-                            player.seekToPrevious()
-                        }
-                    }
-                    SingleVideoHeadsetAction.SeekIncrement -> {
-                        if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
-                            player.seekBack()
-                        }
-                    }
-                    SingleVideoHeadsetAction.SwitchInList -> onStepInSessionQueue(-1)
+        HeadsetAction.Previous -> when (buttonAction) {
+            HeadsetButtonAction.SwitchTrack -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
+                    player.seekToPrevious()
                 }
-            } else if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) {
-                player.seekToPrevious()
+            }
+            HeadsetButtonAction.SeekIncrement -> {
+                if (player.isCommandAvailable(Player.COMMAND_SEEK_BACK)) {
+                    player.seekBack()
+                }
             }
         }
     }
