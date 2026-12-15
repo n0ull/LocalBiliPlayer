@@ -1,7 +1,6 @@
 package app.n0ull140.localbiliplayer.ui
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.util.Pair
@@ -39,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -112,17 +112,15 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.Accessibilit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.TrackSelectionDialogBuilder
 import app.n0ull140.localbiliplayer.R
 import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.model.VideoItem
+import app.n0ull140.localbiliplayer.player.AudioTracksState
 import app.n0ull140.localbiliplayer.player.PlaybackPosition
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerController
@@ -208,6 +206,7 @@ private fun PlayerScreenBody(
     val isPlaying by controller.isPlaying.collectAsState()
     val hasPlayerError by controller.hasPlayerError.collectAsState()
     val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
+    val audioTracksState by controller.audioTracks.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val orderedParts = remember(parts, video) { parts.ifEmpty { listOf(video) } }
@@ -520,12 +519,11 @@ private fun PlayerScreenBody(
                         settings = settings,
                         subtitleStyleState = subtitleStyleState,
                         subtitleStyleStore = subtitleStyleStore,
-                        player = player,
+                        audioTracksState = audioTracksState,
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
                         isPlaying = isPlaying,
                         positionDiscontinuityTick = positionDiscontinuityTick,
-                        context = context,
                         onSelectPart = onSelectPart,
                     )
                 }
@@ -552,12 +550,11 @@ private fun ColumnScope.PlaybackPanelContent(
     settings: PlayerSettings,
     subtitleStyleState: SubtitleStyleState,
     subtitleStyleStore: SubtitleStyleStore,
-    player: Player?,
+    audioTracksState: AudioTracksState,
     playbackSpeed: Float,
     repeatOne: Boolean,
     isPlaying: Boolean,
     positionDiscontinuityTick: Int,
-    context: Context,
     onSelectPart: (VideoItem) -> Unit,
 ) {
     when (panel) {
@@ -594,16 +591,9 @@ private fun ColumnScope.PlaybackPanelContent(
                     state.openPanel(PlaybackPanel.SubtitleStyle)
                 }
             }
-            val canSelectAudioTrack = player != null &&
-                player.isCommandAvailable(Player.COMMAND_GET_TRACKS) &&
-                player.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
-            if (canSelectAudioTrack) {
-                val audioTrackTitle = "音轨"
-                MenuRow(audioTrackTitle) {
-                    state.dismissPanel()
-                    TrackSelectionDialogBuilder(context, audioTrackTitle, player, C.TRACK_TYPE_AUDIO)
-                        .build()
-                        .show()
+            if (audioTracksState.showMenu) {
+                MenuRow("音轨", trailing = audioTracksState.summary) {
+                    state.openPanel(PlaybackPanel.AudioTrack)
                 }
             }
         }
@@ -630,6 +620,18 @@ private fun ColumnScope.PlaybackPanelContent(
                 selected = profile.id == subtitleStyleState.activeProfile.id,
             ) {
                 subtitleStyleStore.selectProfile(profile.id)
+            }
+        }
+        PlaybackPanel.AudioTrack -> {
+            MenuRadioRow("关闭", selected = audioTracksState.isDisabled) {
+                controller.disableAudioTrack()
+                state.dismissPanel()
+            }
+            audioTracksState.tracks.forEach { track ->
+                MenuRadioRow(track.label, selected = track.selected) {
+                    controller.selectAudioTrack(track)
+                    state.dismissPanel()
+                }
             }
         }
         PlaybackPanel.Parts -> orderedParts.forEach { part ->
@@ -1143,7 +1145,14 @@ private fun MenuRow(text: String, trailing: String? = null, onClick: () -> Unit)
             modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
-            Text(trailing, color = PLAYER_ACCENT, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                trailing,
+                color = PLAYER_ACCENT,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp).widthIn(max = 180.dp),
+            )
         }
     }
 }
@@ -1166,7 +1175,13 @@ private fun MenuRadioRow(label: String, selected: Boolean, onClick: () -> Unit) 
                 unselectedColor = Color.White.copy(alpha = 0.65f),
             ),
         )
-        Text(label, color = if (selected) PLAYER_ACCENT else Color.White)
+        Text(
+            label,
+            color = if (selected) PLAYER_ACCENT else Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

@@ -2,8 +2,13 @@ package app.n0ull140.localbiliplayer.player
 
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.n0ull140.localbiliplayer.model.VideoItem
@@ -63,6 +68,105 @@ class PlayerControllerPlayTest {
         assertTrue(secondStub.released)
     }
 
+    @Test
+    fun audioTracksExposeSupportedTracksSupportSelectDisableAndResetOnRelease() {
+        val videoGroup = TrackGroup(
+            "video",
+            Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).build(),
+        )
+        val audioGroupA = TrackGroup(
+            "audio_a",
+            Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                .setChannelCount(2)
+                .setAverageBitrate(128_000)
+                .build(),
+            Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                .setChannelCount(2)
+                .setAverageBitrate(128_000)
+                .build(),
+            Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                .setLabel("不支持音轨")
+                .build(),
+        )
+        val audioGroupB = TrackGroup(
+            "audio_b",
+            Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                .setLanguage("ja")
+                .setChannelCount(2)
+                .build(),
+        )
+        val tracks = Tracks(
+            listOf(
+                Tracks.Group(videoGroup, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true)),
+                Tracks.Group(
+                    audioGroupA,
+                    false,
+                    intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED, C.FORMAT_UNSUPPORTED_SUBTYPE),
+                    booleanArrayOf(true, false, false),
+                ),
+                Tracks.Group(audioGroupB, false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(false)),
+            ),
+        )
+        val commands = Player.Commands.Builder()
+            .add(Player.COMMAND_GET_TRACKS)
+            .add(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)
+            .build()
+        val stub = StubPlayer(
+            tag = "audio",
+            events = mutableListOf(),
+            availableCommands = commands,
+            currentTracks = tracks,
+        )
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+
+        controller.attachPlayer(stub.proxy)
+        val initial = controller.audioTracks.value
+        assertTrue(initial.showMenu)
+        assertFalse(initial.isDisabled)
+        assertEquals(3, initial.tracks.size)
+        assertEquals(
+            listOf("立体声 · 128 kbps 1", "立体声 · 128 kbps 2", "日语 · 立体声"),
+            initial.tracks.map(AudioTrackOption::label),
+        )
+        assertEquals(listOf(true, false, false), initial.tracks.map(AudioTrackOption::selected))
+        assertEquals("立体声 · 128 kbps 1", initial.summary)
+
+        controller.selectAudioTrack(initial.tracks[2])
+        val afterSelect = controller.audioTracks.value
+        assertFalse(afterSelect.isDisabled)
+        assertEquals(listOf(false, false, true), afterSelect.tracks.map(AudioTrackOption::selected))
+        assertEquals("日语 · 立体声", afterSelect.summary)
+        assertEquals(listOf(0), stub.trackSelectionParameters.overrides[audioGroupB]?.trackIndices)
+
+        controller.disableAudioTrack()
+        val afterDisable = controller.audioTracks.value
+        assertTrue(afterDisable.isDisabled)
+        assertEquals(listOf(false, false, false), afterDisable.tracks.map(AudioTrackOption::selected))
+        assertEquals("关闭", afterDisable.summary)
+        assertTrue(C.TRACK_TYPE_AUDIO in stub.trackSelectionParameters.disabledTrackTypes)
+        assertTrue(stub.trackSelectionParameters.overrides.isEmpty())
+
+        controller.selectAudioTrack(initial.tracks[1])
+        val afterReenable = controller.audioTracks.value
+        assertFalse(afterReenable.isDisabled)
+        assertEquals(listOf(false, true, false), afterReenable.tracks.map(AudioTrackOption::selected))
+        assertEquals("立体声 · 128 kbps 2", afterReenable.summary)
+
+        controller.selectAudioTrack(AudioTrackOption(groupIndex = 0, trackIndex = 0, label = "video", selected = false))
+        controller.selectAudioTrack(AudioTrackOption(groupIndex = 1, trackIndex = 2, label = "unsupported", selected = false))
+        assertEquals("立体声 · 128 kbps 2", controller.audioTracks.value.summary)
+
+        stub.dispatchAvailableCommandsChanged(Player.Commands.Builder().add(Player.COMMAND_GET_TRACKS).build())
+        assertFalse(controller.audioTracks.value.showMenu)
+
+        controller.release()
+        assertEquals(AudioTracksState(), controller.audioTracks.value)
+    }
+
     private fun video(cid: String) = VideoItem(
         aid = "a_1",
         cid = cid,
@@ -84,6 +188,9 @@ class PlayerControllerPlayTest {
     private class StubPlayer(
         private val tag: String,
         private val events: MutableList<String>,
+        var availableCommands: Player.Commands = Player.Commands.EMPTY,
+        var currentTracks: Tracks = Tracks.EMPTY,
+        var trackSelectionParameters: TrackSelectionParameters = TrackSelectionParameters.DEFAULT,
     ) {
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
         var repeatMode: Int = Player.REPEAT_MODE_OFF
@@ -115,6 +222,17 @@ class PlayerControllerPlayTest {
                 }
                 "isPlaying" -> false
                 "getPlayerError" -> null
+                "isCommandAvailable" -> availableCommands.contains(args[0] as Int)
+                "getCurrentTracks" -> currentTracks
+                "getTrackSelectionParameters" -> trackSelectionParameters
+                "setTrackSelectionParameters" -> {
+                    val next = args[0] as TrackSelectionParameters
+                    if (trackSelectionParameters != next) {
+                        trackSelectionParameters = next
+                        listeners.toList().forEach { it.onTrackSelectionParametersChanged(next) }
+                    }
+                    Unit
+                }
                 "getDuration" -> C.TIME_UNSET
                 "getPlaybackState" -> Player.STATE_BUFFERING
                 "getCurrentPosition" -> 0L
@@ -129,5 +247,10 @@ class PlayerControllerPlayTest {
                 else -> throw UnsupportedOperationException("Unexpected Player method: ${method.name}")
             }
         } as Player
+
+        fun dispatchAvailableCommandsChanged(commands: Player.Commands) {
+            availableCommands = commands
+            listeners.toList().forEach { it.onAvailableCommandsChanged(commands) }
+        }
     }
 }
