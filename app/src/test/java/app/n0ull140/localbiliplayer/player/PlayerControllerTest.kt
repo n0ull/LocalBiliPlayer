@@ -338,6 +338,101 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun backgroundLifecycleTracksAutoPauseRespectsExternalControlsAndResetsOnReattach() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        controller.onEnterForeground()
+
+        val playing = FakePlayer(
+            playbackState = Player.STATE_READY,
+            isPlaying = true,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(playing.proxy)
+
+        // 开启后台播放时切后台不暂停
+        controller.onEnterBackground(allowBackgroundPlayback = true)
+        assertTrue(playing.playWhenReady)
+        assertTrue(controller.isPlaying.value)
+
+        // 关闭后台播放时切后台自动暂停，切回前台恢复
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        assertFalse(playing.playWhenReady)
+        assertFalse(controller.isPlaying.value)
+        controller.onEnterForeground()
+        assertTrue(playing.playWhenReady)
+        assertTrue(controller.isPlaying.value)
+
+        // 用户手动暂停后进后台，切回前台不应强制恢复
+        playing.playWhenReady = false
+        playing.dispatchIsPlayingChanged(false)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        controller.onEnterForeground()
+        assertFalse(playing.playWhenReady)
+
+        // 自动暂停后若用户在外部（如通知栏）恢复再手动暂停，回前台应尊重外部暂停
+        playing.playWhenReady = true
+        playing.dispatchIsPlayingChanged(true)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        assertFalse(playing.playWhenReady)
+        playing.playWhenReady = true
+        playing.dispatchIsPlayingChanged(true)
+        playing.playWhenReady = false
+        playing.dispatchIsPlayingChanged(false)
+        controller.onEnterForeground()
+        assertFalse(playing.playWhenReady)
+
+        // 切视频重绑播放器时清除残留的后台自动暂停标记
+        playing.playWhenReady = true
+        playing.dispatchIsPlayingChanged(true)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        val pausedNext = FakePlayer(
+            playbackState = Player.STATE_READY,
+            isPlaying = false,
+            playWhenReady = false,
+        )
+        controller.attachPlayer(pausedNext.proxy)
+        controller.onEnterForeground()
+        assertFalse(pausedNext.playWhenReady)
+
+        // 结束、空闲或报错状态下既不触发后台暂停也不触发恢复
+        val ended = FakePlayer(
+            playbackState = Player.STATE_ENDED,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(ended.proxy)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        assertTrue(ended.playWhenReady)
+        ended.playWhenReady = false
+        controller.onEnterForeground()
+        assertFalse(ended.playWhenReady)
+
+        val idle = FakePlayer(
+            playbackState = Player.STATE_IDLE,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(idle.proxy)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        assertTrue(idle.playWhenReady)
+        idle.playWhenReady = false
+        controller.onEnterForeground()
+        assertFalse(idle.playWhenReady)
+
+        val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        val errored = FakePlayer(
+            playbackState = Player.STATE_READY,
+            playWhenReady = true,
+            playerError = error,
+        )
+        controller.attachPlayer(errored.proxy)
+        controller.onEnterBackground(allowBackgroundPlayback = false)
+        assertTrue(errored.playWhenReady)
+        errored.playWhenReady = false
+        controller.onEnterForeground()
+        assertFalse(errored.playWhenReady)
+    }
+
+    @Test
     fun formatAudioTrackLabelFormatsMetadataAndDisambiguatesDuplicatesAndSummary() {
         assertEquals(
             "默认音轨",

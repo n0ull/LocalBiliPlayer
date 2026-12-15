@@ -14,14 +14,14 @@ ui (Compose 页面与状态)
 
 - `model`：放纯数据结构和少量值校验（如 `VideoItem`、`SubtitleTrack`、`SubtitleStyleProfile`）。除了 `VideoItem` 用了 `android.net.Uri`，其余都是纯 Kotlin，不碰 IO 和 UI。
 - `cache`：以 `CacheRepository` 为对外入口，负责 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查和扫描快照（`ScanResultStore`）。
-- `player`：用 `PlayerController` 管住 `ExoPlayer` 实例和倍速、单集循环等播放状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
+- `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，由 `PlayerController` 通过 `MediaController` 统一管住播放连接、倍速、单集循环和音轨状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
 - `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责，页面状态放在 `ListState` 和 `PlayerState`。
 
 ## 视频是怎么播出来的
 
 1. **授权并扫描**：在设置的验证页里通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标并发扫完目录、解析 `entry.json`，结果存进 `ScanResultStore`（私有 `scan_result.json`）。因为 SAF 遍历几百个目录要十多秒，所以首页启动直接读快照秒开，重新扫描交给用户手动触发，扫描完成后在首页以 Snackbar 提示更新结果。
 2. **播放前再查可用性与 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频前，先由 `CacheRepository.checkPlayability` 检查 `video.m4s`、`audio.m4s` 与 `index.json`，确认文件仍在且没有 DRM 保护；若原视频已被外部删除，留在列表页提示用户，并按设置项 `PlayerSettings.missingVideoAction`（默认从列表与 `scan_result.json` 移除，也可改为保留）处理，播放页内切换分 P 时同样按该设置兜底。
-3. **合并音视频流播放**：`PlayerController` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线放进 `ExoPlayer`。
+3. **合并音视频流与后台播放**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，并启用 `mediaPlayback` 前台服务、音频焦点与本地唤醒锁（`WAKE_MODE_LOCAL`）。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。`PlayerController` 通过 `MediaController` 连接服务。
 4. **后台按需读字幕**：进入播放页后，再由 `CacheRepository.loadSubtitles` 在后台读取并解析 `subtitles/*.subtitle`，不拖慢起播速度。
 
 ## 为什么这样选

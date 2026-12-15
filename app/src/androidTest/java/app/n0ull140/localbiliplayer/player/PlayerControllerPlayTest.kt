@@ -3,6 +3,7 @@ package app.n0ull140.localbiliplayer.player
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -11,7 +12,9 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.n0ull140.localbiliplayer.model.VideoItem
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -25,7 +28,7 @@ import java.lang.reflect.Proxy
 class PlayerControllerPlayTest {
 
     @Test
-    fun playClampsNegativeStartReleasesPreviousBeforeCreatingAndAppliesParameters() {
+    fun playClampsNegativeStartReleasesPreviousBeforeCreatingAndAppliesParameters() = runBlocking {
         val events = mutableListOf<String>()
         val created = mutableListOf<StubPlayer>()
         val controller = PlayerController(
@@ -66,6 +69,68 @@ class PlayerControllerPlayTest {
 
         controller.release()
         assertTrue(secondStub.released)
+    }
+
+    @Test
+    fun playbackMediaItemPreservesAudioUriAndRestoresVideoUriAfterBundling() {
+        val sample = video("c_42").copy(
+            videoUri = Uri.parse("content://bili/video.m4s"),
+            audioUri = Uri.parse("content://bili/audio.m4s"),
+            coverUri = Uri.parse("content://bili/cover.jpg"),
+        )
+        val item = sample.toPlaybackMediaItem()
+
+        assertEquals("a_1_c_42", item.mediaId)
+        assertEquals(sample.title, item.mediaMetadata.title?.toString())
+        assertEquals(sample.ownerName, item.mediaMetadata.artist?.toString())
+        assertEquals(sample.coverUri, item.mediaMetadata.artworkUri)
+        assertEquals(sample.videoUri, item.localConfiguration?.uri)
+        assertEquals(sample.audioUri, item.extractAudioUri())
+
+        // 模拟 MediaController -> MediaSession 跨 IPC 序列化剥离 localConfiguration 后的还原
+        val withoutLocalConfig = MediaItem.Builder()
+            .setMediaId(item.mediaId)
+            .setMediaMetadata(item.mediaMetadata)
+            .setRequestMetadata(item.requestMetadata)
+            .build()
+        assertEquals(null, withoutLocalConfig.localConfiguration)
+        val resolved = resolvePlaybackMediaItems(listOf(withoutLocalConfig)).single()
+        assertEquals(sample.videoUri, resolved.localConfiguration?.uri)
+        assertEquals(sample.audioUri, resolved.extractAudioUri())
+
+        // MergingMediaSource 应保留原始 MediaItem 的标题、UP 主与封面供媒体通知栏展示
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val mergedSource = BiliMediaSourceFactory(context).createMediaSource(resolved)
+        assertEquals(sample.title, mergedSource.mediaItem.mediaMetadata.title?.toString())
+        assertEquals(sample.ownerName, mergedSource.mediaItem.mediaMetadata.artist?.toString())
+        assertEquals(sample.coverUri, mergedSource.mediaItem.mediaMetadata.artworkUri)
+    }
+
+    @Test
+    fun stopAndReleasePlayerStopsClearsMediaItemsAndReleasesWhenSupported() {
+        val events = mutableListOf<String>()
+        val commands = Player.Commands.Builder()
+            .add(Player.COMMAND_STOP)
+            .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .build()
+        val stub = StubPlayer(tag = "bg", events = events, availableCommands = commands)
+
+        stopAndReleasePlayer(stub.proxy)
+
+        assertEquals(listOf("stop:bg", "clearMediaItems:bg", "release:bg"), events)
+        assertTrue(stub.released)
+    }
+
+    @Test
+    fun playFailureSetsErrorWithoutCrashing() = runBlocking {
+        val controller = PlayerController(
+            createPlayer = { _, _ -> throw IllegalStateException("service failed") },
+        )
+
+        controller.play(video("c_err"))
+
+        assertTrue(controller.hasPlayerError.value)
+        assertEquals(null, controller.player.value)
     }
 
     @Test
@@ -236,6 +301,14 @@ class PlayerControllerPlayTest {
                 "getDuration" -> C.TIME_UNSET
                 "getPlaybackState" -> Player.STATE_BUFFERING
                 "getCurrentPosition" -> 0L
+                "stop" -> {
+                    events += "stop:$tag"
+                    Unit
+                }
+                "clearMediaItems" -> {
+                    events += "clearMediaItems:$tag"
+                    Unit
+                }
                 "release" -> {
                     released = true
                     events += "release:$tag"
