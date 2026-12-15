@@ -66,7 +66,7 @@ class PlayerController internal constructor(
     private val connectPlayer: suspend () -> Player,
     private val releasePlayer: (Player) -> Unit = Player::release,
     private val setPauseAtEnd: (Player, Boolean) -> Unit = { _, _ -> },
-    private val partsForAid: (String) -> List<VideoItem> = { emptyList() },
+    private val groupItemsFor: (VideoItem) -> List<VideoItem> = { emptyList() },
     private val onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
     private val onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
     initialPlaybackMode: PlaybackMode = PlaybackMode.StopAfterCurrent,
@@ -74,7 +74,7 @@ class PlayerController internal constructor(
 ) {
     constructor(
         context: Context,
-        partsForAid: (String) -> List<VideoItem>,
+        groupItemsFor: (VideoItem) -> List<VideoItem>,
         initialPlaybackMode: PlaybackMode = PlaybackMode.StopAfterCurrent,
         onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
         onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
@@ -82,7 +82,7 @@ class PlayerController internal constructor(
         connectPlayer = { connectSessionPlayer(context) },
         releasePlayer = ::stopAndReleasePlayer,
         setPauseAtEnd = ::sendPauseAtEndCommand,
-        partsForAid = partsForAid,
+        groupItemsFor = groupItemsFor,
         onProgressCheckpoint = onProgressCheckpoint,
         onItemPlaybackError = onItemPlaybackError,
         initialPlaybackMode = initialPlaybackMode,
@@ -415,10 +415,15 @@ class PlayerController internal constructor(
     /** 切换播放模式：同步更新 Media3 循环模式与片尾暂停，并在不打断当前播放的前提下调整队列。 */
     fun setPlaybackMode(mode: PlaybackMode) {
         _playbackMode.value = mode
+        refreshGroupQueue()
+    }
+
+    /** 合集归组或解散后重新对齐当前播放器的循环参数与队列（不打断正在播放的视频）。 */
+    fun refreshGroupQueue() {
         val current = _player.value ?: return
         applyParameters(current)
         val video = _currentVideo.value ?: return
-        val targetQueue = resolveActiveQueueFor(video, mode)
+        val targetQueue = resolveActiveQueueFor(video, _playbackMode.value)
         if (sameVideoSequence(activeQueue, targetQueue)) return
         syncPlayerQueueKeepingCurrent(current, targetQueue, video)
     }
@@ -597,7 +602,7 @@ class PlayerController internal constructor(
         resolvePlaybackQueue(
             mode = mode,
             currentVideo = video,
-            currentParts = partsForAid(video.aid),
+            currentParts = groupItemsFor(video),
             sessionQueue = _sessionQueue.value,
         )
 
@@ -621,9 +626,9 @@ class PlayerController internal constructor(
     private fun effectiveModeFor(video: VideoItem?): PlaybackMode {
         val currentMode = _playbackMode.value
         if (video == null) return currentMode
-        val parts = partsForAid(video.aid)
-        val hasMultipleParts = parts.size > 1 && parts.any { it.isSameVideo(video) }
-        return currentMode.effectiveFor(hasMultipleParts)
+        val groupItems = groupItemsFor(video)
+        val hasMultipleItems = groupItems.size > 1 && groupItems.any { it.isSameVideo(video) }
+        return currentMode.effectiveFor(hasMultipleItems)
     }
 
     private fun applyParameters(target: Player) {

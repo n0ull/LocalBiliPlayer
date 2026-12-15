@@ -151,32 +151,41 @@ private data class PendingResumeHint(
 
 @UnstableApi
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     initialVideo: VideoItem,
     initialQueue: List<VideoItem>,
     repository: CacheRepository,
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    partsForAid: (String) -> List<VideoItem>,
+    groupForVideo: (VideoItem) -> VideoGroup?,
+    onIntegrateCollection: suspend (String) -> CollectionIntegrationResult,
     onMissingVideoRemoved: (VideoItem) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sessionScope = rememberCoroutineScope()
-    val currentPartsForAid by rememberUpdatedState(partsForAid)
+    val currentGroupForVideo by rememberUpdatedState(groupForVideo)
+    val currentOnIntegrateCollection by rememberUpdatedState(onIntegrateCollection)
     val currentOnMissingVideoRemoved by rememberUpdatedState(onMissingVideoRemoved)
 
     val controller = remember(context, settings, progressStore) {
         var created: PlayerController? = null
         PlayerController(
             context = context,
-            partsForAid = { aid -> currentPartsForAid(aid) },
+            groupItemsFor = { video -> currentGroupForVideo(video)?.parts.orEmpty() },
             initialPlaybackMode = settings.playbackMode,
             onProgressCheckpoint = { target, position ->
                 if (settings.autoResume) {
-                    progressStore.save(target, position.positionMs, position.durationMs, position.ended)
+                    val collectionId = currentGroupForVideo(target)?.collection?.id
+                    progressStore.save(
+                        video = target,
+                        positionMs = position.positionMs,
+                        durationMs = position.durationMs,
+                        ended = position.ended,
+                        collectionId = collectionId,
+                    )
                 }
             },
             onItemPlaybackError = { failedVideo, error ->
@@ -211,8 +220,17 @@ fun PlayerScreen(
     val displayQueue = remember(sessionQueue, initialQueue, activeVideo) {
         sessionQueue.ifEmpty { initialQueue.ifEmpty { listOf(activeVideo) } }
     }
-    val orderedParts = currentPartsForAid(activeVideo.aid).ifEmpty { listOf(activeVideo) }
-    val hasMultipleParts = orderedParts.size > 1 || orderedParts.any { !it.isSameVideo(activeVideo) }
+    val activeGroup = currentGroupForVideo(activeVideo)
+    val isCollectionGroup = activeGroup?.isCollection == true
+    val orderedEntries = activeGroup?.entries?.takeIf { it.isNotEmpty() } ?: listOf(
+        GroupVideoEntry(
+            video = activeVideo,
+            badge = "P${activeVideo.pageIndex}",
+            displayTitle = activeVideo.partTitle.trim(),
+        ),
+    )
+    val activeEntry = orderedEntries.firstOrNull { it.video.isSameVideo(activeVideo) } ?: orderedEntries.first()
+    val hasMultipleParts = orderedEntries.size > 1 || orderedEntries.any { !it.video.isSameVideo(activeVideo) }
     val hasPlaylist = displayQueue.size > 1
     val currentQueueIndex = displayQueue.indexOfFirst { it.isSameVideo(activeVideo) }
 
@@ -499,10 +517,10 @@ fun PlayerScreen(
         }
 
         if (state.showTopBar) {
-            val topBarPartLabel = if (hasMultipleParts || activeVideo.pageIndex > 1) {
-                activeVideo.partDisplayLabel
-            } else {
-                null
+            val topBarPartLabel = when {
+                isCollectionGroup -> "${activeEntry.badge} · ${activeGroup?.title.orEmpty()}"
+                hasMultipleParts || activeVideo.pageIndex > 1 -> activeVideo.partDisplayLabel
+                else -> null
             }
             val topBarActionLabel = when {
                 hasMultipleParts -> "选集"
@@ -570,7 +588,7 @@ fun PlayerScreen(
                 insets = controlsInsets,
                 onRestart = {
                     controller.restart()
-                    progressStore.clear(activeVideo)
+                    progressStore.clear(activeVideo, collectionId = activeGroup?.collection?.id)
                     state.dismissResumeHint()
                 },
                 modifier = Modifier.align(Alignment.BottomStart),
@@ -595,8 +613,11 @@ fun PlayerScreen(
                         panel = activePanel,
                         state = state,
                         video = activeVideo,
-                        orderedParts = orderedParts,
+                        activeEntry = activeEntry,
+                        orderedEntries = orderedEntries,
                         hasMultipleParts = hasMultipleParts,
+                        isCollectionGroup = isCollectionGroup,
+                        hasManagedCollection = activeGroup?.managedCollectionId != null,
                         displayQueue = displayQueue,
                         currentQueueIndex = currentQueueIndex,
                         controller = controller,
@@ -612,6 +633,25 @@ fun PlayerScreen(
                             backgroundPlayback = next
                             settings.backgroundPlayback = next
                             state.dismissPanel()
+                        },
+                        onIntegrateCollectionClick = {
+                            state.dismissPanel()
+                            val targetAid = activeVideo.aid
+                            Toast.makeText(context, "正在查询所属合集…", Toast.LENGTH_SHORT).show()
+                            sessionScope.launch {
+                                val result = currentOnIntegrateCollection(targetAid)
+                                val message = when (result) {
+                                    is CollectionIntegrationResult.Integrated -> {
+                                        controller.refreshGroupQueue()
+                                        "已整合合集「${result.collection.title}」，本地命中 ${result.matchedCount} 集"
+                                    }
+                                    is CollectionIntegrationResult.RecordedPending ->
+                                        "已记录合集「${result.collection.title}」（本地仅命中 ${result.matchedCount} 集）"
+                                    CollectionIntegrationResult.NotInCollection -> "该视频不属于任何合集"
+                                    is CollectionIntegrationResult.Failed -> result.message
+                                }
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
                         },
                         isPlaying = isPlaying,
                         positionDiscontinuityTick = positionDiscontinuityTick,
@@ -635,8 +675,11 @@ private fun ColumnScope.PlaybackPanelContent(
     panel: PlaybackPanel,
     state: PlayerState,
     video: VideoItem,
-    orderedParts: List<VideoItem>,
+    activeEntry: GroupVideoEntry,
+    orderedEntries: List<GroupVideoEntry>,
     hasMultipleParts: Boolean,
+    isCollectionGroup: Boolean,
+    hasManagedCollection: Boolean,
     displayQueue: List<VideoItem>,
     currentQueueIndex: Int,
     controller: PlayerController,
@@ -648,6 +691,7 @@ private fun ColumnScope.PlaybackPanelContent(
     playbackMode: PlaybackMode,
     backgroundPlayback: Boolean,
     onToggleBackgroundPlayback: () -> Unit,
+    onIntegrateCollectionClick: () -> Unit,
     isPlaying: Boolean,
     positionDiscontinuityTick: Int,
     onSelectVideo: (VideoItem) -> Unit,
@@ -661,7 +705,7 @@ private fun ColumnScope.PlaybackPanelContent(
                 }
             }
             if (hasMultipleParts) {
-                MenuRow("选集", trailing = "P${video.pageIndex}") {
+                MenuRow("选集", trailing = activeEntry.badge) {
                     state.openPanel(PlaybackPanel.Parts)
                 }
             }
@@ -676,13 +720,17 @@ private fun ColumnScope.PlaybackPanelContent(
                 }
             }
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
-            MenuRow("播放模式", trailing = effectivePlaybackMode.label) {
+            MenuRow("播放模式", trailing = effectivePlaybackMode.displayLabel(isCollectionGroup)) {
                 state.openPanel(PlaybackPanel.PlaybackMode)
             }
             MenuRow(
                 text = "后台播放",
                 trailing = if (backgroundPlayback) "✓" else null,
                 onClick = onToggleBackgroundPlayback,
+            )
+            MenuRow(
+                text = if (hasManagedCollection) "重新拉取合集" else "整合所属合集",
+                onClick = onIntegrateCollectionClick,
             )
         }
         PlaybackPanel.PlaybackMode -> {
@@ -692,7 +740,7 @@ private fun ColumnScope.PlaybackPanelContent(
                 PlaybackMode.entries.filter { it.scope != PlaybackScope.Parts }
             }
             availableModes.forEach { mode ->
-                MenuRadioRow(mode.label, selected = mode == effectivePlaybackMode) {
+                MenuRadioRow(mode.displayLabel(isCollectionGroup), selected = mode == effectivePlaybackMode) {
                     controller.setPlaybackMode(mode)
                     settings.playbackMode = mode
                     state.dismissPanel()
@@ -754,12 +802,16 @@ private fun ColumnScope.PlaybackPanelContent(
                 }
             }
         }
-        PlaybackPanel.Parts -> orderedParts.forEach { part ->
-            val selected = part.isSameVideo(video)
-            MenuPartRow(part = part, selected = selected) {
+        PlaybackPanel.Parts -> orderedEntries.forEach { entry ->
+            val selected = entry.video.isSameVideo(video)
+            MenuPartRow(
+                entry = entry,
+                isCollection = isCollectionGroup,
+                selected = selected,
+            ) {
                 state.dismissPanel()
                 if (!selected) {
-                    onSelectVideo(part)
+                    onSelectVideo(entry.video)
                 }
             }
         }
@@ -1339,9 +1391,16 @@ private fun MenuRadioRow(label: String, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun MenuPartRow(part: VideoItem, selected: Boolean, onClick: () -> Unit) {
-    val cleanPart = part.partTitle.trim()
-    val label = if (cleanPart.isNotEmpty()) "P${part.pageIndex} · $cleanPart" else "P${part.pageIndex}"
+private fun MenuPartRow(
+    entry: GroupVideoEntry,
+    isCollection: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val part = entry.video
+    val cleanTitle = entry.displayTitle.trim()
+    val label = if (cleanTitle.isNotEmpty()) "${entry.badge} · $cleanTitle" else entry.badge
+    val accent = if (isCollection) PLAYER_COLLECTION_ACCENT else PLAYER_ACCENT
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1354,14 +1413,14 @@ private fun MenuPartRow(part: VideoItem, selected: Boolean, onClick: () -> Unit)
             selected = selected,
             onClick = null,
             colors = RadioButtonDefaults.colors(
-                selectedColor = PLAYER_ACCENT,
+                selectedColor = accent,
                 unselectedColor = Color.White.copy(alpha = 0.65f),
             ),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                color = if (selected) PLAYER_ACCENT else Color.White,
+                color = if (selected) accent else Color.White,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1475,4 +1534,5 @@ internal fun CachePlayability.toBlockReason(removedFromCache: Boolean): String? 
 }
 
 private val PLAYER_ACCENT = Color(0xFFFB7299)
+private val PLAYER_COLLECTION_ACCENT = Color(0xFF64B5F6)
 private val PLAYER_ERROR_COLOR = Color(0xFFFF8A80)

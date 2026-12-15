@@ -16,6 +16,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -29,10 +30,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.player.HeadsetButtonAction
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackMode
@@ -64,6 +68,9 @@ fun SettingsScreen(
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
     themeStore: ThemeStore,
+    collections: List<VideoCollection>,
+    onRemoveCollection: (String) -> Unit,
+    onClearCollections: () -> Unit,
     onOpenSubtitleStyle: () -> Unit,
     onOpenVerify: () -> Unit,
     onBack: () -> Unit,
@@ -76,6 +83,7 @@ fun SettingsScreen(
     val themeMode by themeStore.mode.collectAsState()
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
     var showClearProgressDialog by remember { mutableStateOf(false) }
+    var showCollectionsDialog by remember { mutableStateOf(false) }
 
     val items = listOf(
         SettingItem(
@@ -228,6 +236,22 @@ fun SettingsScreen(
             ) {
                 Text("清除续播记录")
             }
+            ListItem(
+                supportingContent = {
+                    Text(
+                        if (collections.isNotEmpty()) {
+                            "已记录 ${collections.size} 个合集"
+                        } else {
+                            "暂无合集（长按首页视频或在播放页更多菜单可整合）"
+                        },
+                    )
+                },
+                modifier = Modifier.clickable(enabled = collections.isNotEmpty()) {
+                    showCollectionsDialog = true
+                },
+            ) {
+                Text("合集记录")
+            }
         }
     }
 
@@ -246,7 +270,7 @@ fun SettingsScreen(
                                     dialogItem = null
                                 }
                                 .padding(vertical = 6.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(
                                 selected = option.selected,
@@ -281,6 +305,61 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearProgressDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showCollectionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showCollectionsDialog = false },
+            title = { Text("合集记录") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (collections.isEmpty()) {
+                        Text("暂无已记录合集")
+                    } else {
+                        collections.forEach { collection ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        collection.title,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${collection.orderedAids.size} 集",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                TextButton(onClick = { onRemoveCollection(collection.id) }) {
+                                    Text("解散")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCollectionsDialog = false }) { Text("关闭") }
+            },
+            dismissButton = if (collections.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = {
+                            onClearCollections()
+                            showCollectionsDialog = false
+                        },
+                    ) {
+                        Text("全部清除")
+                    }
+                }
+            } else {
+                null
             },
         )
     }

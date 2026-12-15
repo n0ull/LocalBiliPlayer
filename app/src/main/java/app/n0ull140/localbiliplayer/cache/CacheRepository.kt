@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.content.edit
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,13 +36,35 @@ enum class CachePlayability {
     DrmProtected,
 }
 
+/** 联网查询并落盘合集清单的结果。 */
+sealed interface CollectionSyncResult {
+    data class Updated(
+        val collection: VideoCollection,
+        val collections: List<VideoCollection>,
+    ) : CollectionSyncResult
+
+    data object NotInCollection : CollectionSyncResult
+
+    data class Failed(val message: String) : CollectionSyncResult
+}
+
 /**
- * 缓存仓库：管理 SAF 授权状态，并执行扫描、播放前可读性检查与字幕按需加载。
- * 阶段 4 会在这里加入 Shizuku 源的选择。
+ * 缓存仓库：统一管理 SAF 授权状态、扫描快照（[ScanResultStore]）、合集清单（[CollectionStore]）、
+ * 播放前可读性检查与字幕按需加载，让 UI 层只面对单一缓存入口。
  */
-class CacheRepository(
+class CacheRepository internal constructor(
     private val context: Context,
+    private val scanStore: ScanResultStore,
+    private val collectionStore: CollectionStore,
+    private val fetchCollection: (String) -> CollectionFetchResult,
 ) {
+    constructor(context: Context) : this(
+        context = context,
+        scanStore = ScanResultStore(context),
+        collectionStore = CollectionStore(context),
+        fetchCollection = BiliCollectionClient::fetchCollectionByAid,
+    )
+
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun savedTreeUri(): Uri? = prefs.getString(KEY_TREE_URI, null)?.let(Uri::parse)
@@ -59,6 +82,35 @@ class CacheRepository(
     } catch (_: SecurityException) {
         false
     }
+
+    fun loadSavedVideos(uri: Uri): List<VideoItem>? = scanStore.load(uri)
+
+    fun saveVideos(uri: Uri, videos: List<VideoItem>) {
+        try {
+            scanStore.save(uri, videos)
+        } catch (_: IOException) {
+            // 快照落盘失败时，内存中的扫描结果仍可用于浏览和播放。
+        }
+    }
+
+    fun loadCollections(): List<VideoCollection> = collectionStore.load()
+
+    suspend fun integrateCollectionFor(aid: String): CollectionSyncResult = withContext(Dispatchers.IO) {
+        when (val result = fetchCollection(aid)) {
+            is CollectionFetchResult.Found -> {
+                val updated = collectionStore.upsert(result.collection)
+                CollectionSyncResult.Updated(result.collection, updated)
+            }
+            CollectionFetchResult.NotInCollection -> CollectionSyncResult.NotInCollection
+            is CollectionFetchResult.Failed -> CollectionSyncResult.Failed(result.message)
+        }
+    }
+
+    fun removeCollection(collectionId: String): List<VideoCollection> =
+        collectionStore.remove(collectionId)
+
+    fun clearCollections(): List<VideoCollection> =
+        collectionStore.clearAll()
 
     suspend fun scan(uri: Uri? = savedTreeUri()): ScanResult = withContext(Dispatchers.IO) {
         if (uri == null) return@withContext ScanResult.NoPermission

@@ -123,4 +123,47 @@ class PlaybackProgressStoreTest {
         store.clearAll()
         assertNull(store.lastPlayedCid("200"))
     }
+
+    @Test
+    fun tracksLastPlayedVideoPerCollectionWithoutPollutingProgressCount() {
+        val progress = linkedMapOf<String, Long>()
+        val lastCids = linkedMapOf<String, String>()
+        val store = PlaybackProgressStore(
+            readRaw = { key -> progress[key] },
+            writeRaw = { key, value ->
+                if (value == null) progress.remove(key) else progress[key] = value
+            },
+            clearRaw = { progress.clear() },
+            countRaw = { progress.size },
+            readLastCid = { key -> lastCids[key] },
+            writeLastCid = { key, value ->
+                if (value == null) lastCids.remove(key) else lastCids[key] = value
+            },
+            clearLastCids = { lastCids.clear() },
+        )
+
+        store.saveForPart(aid = "a1", cid = "c1", positionMs = 30_000L, durationMs = 120_000L, collectionId = "col1")
+        assertEquals("a1_c1", store.lastPlayedInCollection("col1"))
+        assertEquals(1, store.count())
+
+        store.saveForPart(aid = "a2", cid = "c2", positionMs = 45_000L, durationMs = 120_000L, collectionId = "col1")
+        assertEquals("a2_c2", store.lastPlayedInCollection("col1"))
+        assertEquals(2, store.count())
+
+        // 清理非最近播放视频不应清除合集最近观看记录
+        store.clearPart(aid = "a1", cid = "c1", collectionId = "col1")
+        assertEquals("a2_c2", store.lastPlayedInCollection("col1"))
+
+        // 最近播放视频播完时清空合集最近观看记录
+        store.saveForPart(
+            aid = "a2",
+            cid = "c2",
+            positionMs = 120_000L,
+            durationMs = 120_000L,
+            ended = true,
+            collectionId = "col1",
+        )
+        assertNull(store.lastPlayedInCollection("col1"))
+        assertEquals(0, store.count())
+    }
 }

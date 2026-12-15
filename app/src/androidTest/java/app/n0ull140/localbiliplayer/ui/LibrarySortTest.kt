@@ -3,10 +3,13 @@ package app.n0ull140.localbiliplayer.ui
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -163,6 +166,105 @@ class LibrarySortTest {
             assertEquals("c_1", pickDefaultPart(multi, progressStore, autoResume = false).cid)
             assertEquals("c_2", pickDefaultPart(multi, progressStore, autoResume = true).cid)
             assertEquals("c_9", pickDefaultPart(singleP3, progressStore, autoResume = true).cid)
+        } finally {
+            progressStore.clearAll()
+        }
+    }
+
+    @Test
+    fun groupLibraryVideosGroupsCollectionsFlattensNestedPartsFallsBackBelowThresholdAndResumes() {
+        val coverE2 = Uri.parse("content://cover/e2")
+        val coverE1 = Uri.parse("content://cover/e1")
+        val rawVideos = listOf(
+            // 扫描顺序故意与合集顺序相反，验证归组后按 orderedAids 排序
+            baseVideo.copy(
+                aid = "a_2",
+                cid = "c_22",
+                title = "第二集",
+                partTitle = "下篇",
+                ownerName = "合集UP",
+                coverUri = coverE2,
+                pageIndex = 2,
+                durationMs = 120_000L,
+            ),
+            baseVideo.copy(
+                aid = "a_2",
+                cid = "c_21",
+                title = "第二集",
+                partTitle = "上篇",
+                ownerName = "合集UP",
+                coverUri = coverE2,
+                pageIndex = 1,
+                durationMs = 120_000L,
+            ),
+            baseVideo.copy(
+                aid = "a_1",
+                cid = "c_11",
+                title = "第一集开篇",
+                ownerName = "合集UP",
+                coverUri = coverE1,
+                pageIndex = 1,
+                durationMs = 120_000L,
+            ),
+            // 本地仅命中 1 条的合集应退回普通卡片，但保留 recordedCollectionId
+            baseVideo.copy(
+                aid = "a_pending",
+                cid = "c_p",
+                title = "待凑齐合集单集",
+                ownerName = "另一UP",
+                pageIndex = 1,
+                durationMs = 120_000L,
+            ),
+        )
+        val collections = listOf(
+            VideoCollection(
+                id = "col_1",
+                title = "完整系列合集",
+                ownerName = "合集UP",
+                orderedAids = listOf("a_missing", "a_1", "a_2"),
+            ),
+            VideoCollection(
+                id = "col_pending",
+                title = "待凑齐合集",
+                ownerName = "另一UP",
+                orderedAids = listOf("a_pending", "a_other_missing"),
+            ),
+        )
+
+        val groups = groupLibraryVideos(rawVideos, collections)
+        assertEquals(2, groups.size)
+
+        val collectionGroup = groups[0]
+        assertTrue(collectionGroup.isCollection)
+        assertEquals("col_col_1", collectionGroup.key)
+        assertEquals("完整系列合集", collectionGroup.title)
+        assertEquals(coverE1, collectionGroup.coverUri)
+        assertEquals(listOf("c_11", "c_21", "c_22"), collectionGroup.parts.map(VideoItem::cid))
+        // a_missing 占第 1 集位置，本地命中的 a_1 / a_2 保持原合集序号 E2 与 E3·P1/E3·P2
+        assertEquals(listOf("E2", "E3·P1", "E3·P2"), collectionGroup.entries.map(GroupVideoEntry::badge))
+        assertEquals(listOf("第一集开篇", "第二集 · 上篇", "第二集 · 下篇"), collectionGroup.entries.map(GroupVideoEntry::displayTitle))
+
+        val fallbackGroup = groups[1]
+        assertFalse(fallbackGroup.isCollection)
+        assertEquals("group_a_pending", fallbackGroup.key)
+        assertEquals("col_pending", fallbackGroup.managedCollectionId)
+
+        // 搜索子条目名称可命中合集并正确展平队列
+        val filtered = filterVideoGroups(groups, LibraryFilter.ALL, "下篇")
+        assertEquals(listOf(collectionGroup), filtered)
+        assertEquals(listOf("c_22"), collectionGroup.partsMatchingTitle("下篇").map(VideoItem::cid))
+        assertEquals(listOf("c_22"), flattenPlaybackQueue(filtered, LibraryFilter.ALL, "下篇").map(VideoItem::cid))
+
+        // 合集续播优先恢复该合集内最近观看条目
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val progressStore = PlaybackProgressStore(context)
+        try {
+            progressStore.clearAll()
+            progressStore.save(collectionGroup.parts[0], positionMs = 20_000L, durationMs = 120_000L, collectionId = "col_1")
+            progressStore.save(collectionGroup.parts[2], positionMs = 45_000L, durationMs = 120_000L, collectionId = "col_1")
+
+            assertEquals("c_11", pickDefaultPart(collectionGroup, progressStore, autoResume = false).cid)
+            assertEquals("c_22", pickDefaultPart(collectionGroup, progressStore, autoResume = true).cid)
         } finally {
             progressStore.clearAll()
         }

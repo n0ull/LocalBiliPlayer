@@ -25,6 +25,31 @@ class LibraryGroupTest {
     }
 
     @Test
+    fun formatCollectionBadgeAndEntryTitleHandleSingleNestedAndHighPageParts() {
+        assertEquals("E1", formatCollectionBadge(episodeNumber = 1, pageIndex = 1, isNestedMultiPart = false))
+        assertEquals("E2·P1", formatCollectionBadge(episodeNumber = 2, pageIndex = 1, isNestedMultiPart = true))
+        assertEquals("E2·P2", formatCollectionBadge(episodeNumber = 2, pageIndex = 2, isNestedMultiPart = true))
+        assertEquals("E3·P16", formatCollectionBadge(episodeNumber = 3, pageIndex = 16, isNestedMultiPart = false))
+
+        assertEquals(
+            "第一话",
+            formatCollectionEntryTitle("第一话", "第一话", episodeNumber = 1, pageIndex = 1, isNestedMultiPart = false),
+        )
+        assertEquals(
+            "第二话 · 下篇",
+            formatCollectionEntryTitle("第二话", "下篇", episodeNumber = 2, pageIndex = 2, isNestedMultiPart = true),
+        )
+        assertEquals(
+            "第二话",
+            formatCollectionEntryTitle("第二话", "  第二话 ", episodeNumber = 2, pageIndex = 1, isNestedMultiPart = true),
+        )
+        assertEquals(
+            "第 4 集",
+            formatCollectionEntryTitle("  ", "", episodeNumber = 4, pageIndex = 1, isNestedMultiPart = false),
+        )
+    }
+
+    @Test
     fun groupPartsByAidPreservesFirstGroupOrderAndSortsPartsByPageIndexThenCid() {
         val input = listOf(
             FakePart(aid = "a1", cid = "c_19", pageIndex = 19, partTitle = "录音"),
