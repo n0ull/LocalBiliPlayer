@@ -2,7 +2,9 @@ package app.n0ull140.localbiliplayer.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
+import androidx.core.os.BundleCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -13,8 +15,13 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import app.n0ull140.localbiliplayer.model.VideoItem
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +30,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import android.media.session.MediaSession as PlatformMediaSession
 
 /** 播放进度快照（用于续播落盘）。 */
 data class PlaybackPosition(
@@ -59,7 +67,7 @@ data class AudioTracksState(
  */
 @UnstableApi
 class PlayerController internal constructor(
-    private val connectPlayer: suspend () -> Player,
+    private val connectPlayer: suspend (onHeadsetStep: (Int) -> Unit) -> Player,
     private val releasePlayer: (Player) -> Unit = Player::release,
     private val partsForAid: (String) -> List<VideoItem> = { emptyList() },
     private val onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
@@ -74,7 +82,7 @@ class PlayerController internal constructor(
         onProgressCheckpoint: (VideoItem, PlaybackPosition) -> Unit = { _, _ -> },
         onItemPlaybackError: (VideoItem, PlaybackException) -> Unit = { _, _ -> },
     ) : this(
-        connectPlayer = { connectSessionPlayer(context) },
+        connectPlayer = { onHeadsetStep -> connectSessionPlayer(context, onHeadsetStep) },
         releasePlayer = ::stopAndReleasePlayer,
         partsForAid = partsForAid,
         onProgressCheckpoint = onProgressCheckpoint,
@@ -108,6 +116,9 @@ class PlayerController internal constructor(
 
     private val _audioTracks = MutableStateFlow(AudioTracksState())
     val audioTracks: StateFlow<AudioTracksState> = _audioTracks.asStateFlow()
+
+    private val _platformSessionToken = MutableStateFlow<PlatformMediaSession.Token?>(null)
+    val platformSessionToken: StateFlow<PlatformMediaSession.Token?> = _platformSessionToken.asStateFlow()
 
     private var activeQueue: List<VideoItem> = emptyList()
     private var pausedByBackground = false
@@ -232,7 +243,28 @@ class PlayerController internal constructor(
             play(target, _sessionQueue.value, startPositionMs)
             return
         }
+        switchToVideoOnPlayer(existing, target, startPositionMs)
+    }
 
+    /** 单集队列下按当前会话列表切上一集/下一集（由耳机上下曲在 SwitchInList 设置下触发）。 */
+    internal fun stepInSessionQueue(delta: Int) {
+        if (delta == 0) return
+        val existing = _player.value ?: return
+        val current = _currentVideo.value ?: return
+        val queue = _sessionQueue.value
+        val currentIndex = queue.indexOfFirst { it.isSameVideo(current) }
+        if (delta < 0 && (existing.currentPosition > existing.maxSeekToPreviousPosition || currentIndex <= 0)) {
+            existing.seekTo(0L)
+            _positionDiscontinuityTick.value++
+            return
+        }
+        val targetIndex = currentIndex + delta
+        if (currentIndex < 0 || targetIndex !in queue.indices) return
+        emitCurrentCheckpoint()
+        switchToVideoOnPlayer(existing, queue[targetIndex], startPositionMs = 0L)
+    }
+
+    private fun switchToVideoOnPlayer(existing: Player, target: VideoItem, startPositionMs: Long) {
         _currentVideo.value = target
         consecutiveErrorSkips = 0
         _hasPlayerError.value = false
@@ -292,6 +324,13 @@ class PlayerController internal constructor(
         nextPlayer.addListener(playerListener)
         _isPlaying.value = nextPlayer.isPlaying
         _hasPlayerError.value = nextPlayer.playerError != null
+        _platformSessionToken.value = (nextPlayer as? MediaController)?.let { controller ->
+            BundleCompat.getParcelable(
+                controller.sessionExtras,
+                EXTRA_PLATFORM_SESSION_TOKEN,
+                PlatformMediaSession.Token::class.java,
+            )
+        }
         _player.value = nextPlayer
         refreshAudioTracks(nextPlayer)
         _positionDiscontinuityTick.value++
@@ -436,6 +475,7 @@ class PlayerController internal constructor(
         activeQueue = emptyList()
         val current = _player.value ?: return
         _player.value = null
+        _platformSessionToken.value = null
         _isPlaying.value = false
         _hasPlayerError.value = false
         _audioTracks.value = AudioTracksState()
@@ -446,7 +486,7 @@ class PlayerController internal constructor(
     private suspend fun ensureConnected(): Player? {
         _player.value?.let { return it }
         val connected = try {
-            connectPlayer()
+            connectPlayer(::stepInSessionQueue)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -657,8 +697,11 @@ private fun sameVideoSequence(first: List<VideoItem>, second: List<VideoItem>): 
 }
 
 @UnstableApi
-private suspend fun connectSessionPlayer(context: Context): MediaController {
-    val controller = connectMediaController(context)
+private suspend fun connectSessionPlayer(
+    context: Context,
+    onHeadsetStep: (Int) -> Unit,
+): MediaController {
+    val controller = connectMediaController(context, onHeadsetStep)
     if (controller.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
         controller.trackSelectionParameters = controller.trackSelectionParameters
             .buildUpon()
@@ -670,10 +713,29 @@ private suspend fun connectSessionPlayer(context: Context): MediaController {
 }
 
 @UnstableApi
-private suspend fun connectMediaController(context: Context): MediaController {
+private suspend fun connectMediaController(
+    context: Context,
+    onHeadsetStep: (Int) -> Unit,
+): MediaController {
     val appContext = context.applicationContext
     val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-    val future = MediaController.Builder(appContext, token).buildAsync()
+    val listener = object : MediaController.Listener {
+        override fun onCustomCommand(
+            controller: MediaController,
+            command: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (command.customAction == ACTION_HEADSET_STEP_QUEUE) {
+                val delta = args.getInt(EXTRA_HEADSET_STEP_DELTA, 0)
+                if (delta != 0) onHeadsetStep(delta)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+        }
+    }
+    val future = MediaController.Builder(appContext, token)
+        .setListener(listener)
+        .buildAsync()
     return suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation {
             MediaController.releaseFuture(future)

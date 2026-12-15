@@ -39,6 +39,7 @@ import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
+import app.n0ull140.localbiliplayer.player.SingleVideoHeadsetAction
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
 
 private data class Choice(
@@ -115,6 +116,14 @@ fun SettingsScreen(
                 }
             },
             hint = "播放页切换会同步记住",
+        ),
+        SettingItem(
+            title = "单集时耳机上下曲",
+            options = SingleVideoHeadsetAction.entries.map { action ->
+                Choice(action.label, selected = action == playerSettings.singleVideoHeadsetAction) {
+                    playerSettings.singleVideoHeadsetAction = action
+                }
+            },
         ),
         SettingItem(
             title = "点击已删除视频时",

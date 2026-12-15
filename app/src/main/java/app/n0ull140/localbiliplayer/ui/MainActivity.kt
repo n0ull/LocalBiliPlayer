@@ -1,9 +1,12 @@
 package app.n0ull140.localbiliplayer.ui
 
+import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -27,6 +30,7 @@ import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
+import app.n0ull140.localbiliplayer.player.isHeadsetMediaKey
 
 private sealed interface Screen {
     data object List : Screen
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
         applySystemBars(resolveDarkTheme(themeStore.mode.value, systemDarkAtStart))
         // 主页固定竖屏；播放页自行控制方向，退出时恢复
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        volumeControlStream = AudioManager.STREAM_MUSIC
         setContent {
             val themeMode by themeStore.mode.collectAsState()
             val darkTheme = resolveDarkTheme(themeMode, isSystemInDarkTheme())
@@ -85,6 +90,17 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
         window.isNavigationBarContrastEnforced = true
+    }
+
+    // android.app.Activity.dispatchKeyEvent 为公开 API，因父类 androidx.core.app.ComponentActivity 带类级 @RestrictTo 触发误报。
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val activeController = mediaController
+        if (activeController != null && isHeadsetMediaKey(event.keyCode)) {
+            activeController.dispatchMediaButtonEvent(event)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 

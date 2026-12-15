@@ -139,6 +139,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
+import android.media.session.MediaController as PlatformMediaController
 import androidx.media3.ui.R as Media3UiR
 
 private data class PendingResumeHint(
@@ -200,6 +201,7 @@ fun PlayerScreen(
     val hasPlayerError by controller.hasPlayerError.collectAsState()
     val positionDiscontinuityTick by controller.positionDiscontinuityTick.collectAsState()
     val audioTracksState by controller.audioTracks.collectAsState()
+    val platformSessionToken by controller.platformSessionToken.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -221,6 +223,19 @@ fun PlayerScreen(
         )
     }
     PlaybackWindow(state.orientation, state.showSystemBars)
+
+    val activity = LocalActivity.current
+    DisposableEffect(activity, platformSessionToken) {
+        val token = platformSessionToken
+        if (activity != null && token != null) {
+            activity.mediaController = PlatformMediaController(activity, token)
+        }
+        onDispose {
+            if (activity != null) {
+                activity.mediaController = null
+            }
+        }
+    }
 
     var activeSubtitleLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var backgroundPlayback by remember(settings) { mutableStateOf(settings.backgroundPlayback) }

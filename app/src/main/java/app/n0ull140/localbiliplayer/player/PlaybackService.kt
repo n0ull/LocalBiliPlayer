@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -20,6 +24,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
 import app.n0ull140.localbiliplayer.model.VideoItem
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -32,9 +37,32 @@ import com.google.common.util.concurrent.ListenableFuture
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var headsetButtonHandler: HeadsetButtonHandler? = null
+    private var playerSettings: PlayerSettings? = null
 
     override fun onCreate() {
         super.onCreate()
+        val settings = PlayerSettings(applicationContext)
+        playerSettings = settings
+        val mainHandler = Handler(Looper.getMainLooper())
+        headsetButtonHandler = HeadsetButtonHandler(
+            scheduleTimeout = { delayMs, action ->
+                val runnable = Runnable(action)
+                mainHandler.postDelayed(runnable, delayMs)
+                val cancel = { mainHandler.removeCallbacks(runnable) }
+                cancel
+            },
+            onAction = { action ->
+                mediaSession?.player?.let { player ->
+                    executeHeadsetAction(
+                        player = player,
+                        action = action,
+                        singleVideoAction = settings.singleVideoHeadsetAction,
+                        onStepInSessionQueue = ::broadcastHeadsetStep,
+                    )
+                }
+            },
+        )
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -49,12 +77,20 @@ class PlaybackService : MediaSessionService() {
         val builder = MediaSession.Builder(this, player)
             .setCallback(sessionCallback)
         createSessionActivityPendingIntent()?.let(builder::setSessionActivity)
-        mediaSession = builder.build()
+        val session = builder.build()
+        session.setSessionExtras(
+            Bundle().apply {
+                putParcelable(EXTRA_PLATFORM_SESSION_TOKEN, session.platformToken)
+            },
+        )
+        mediaSession = session
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        headsetButtonHandler?.cancel()
+        headsetButtonHandler = null
         mediaSession?.run {
             player.release()
             release()
@@ -80,6 +116,49 @@ class PlaybackService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = Futures.immediateFuture(resolvePlaybackMediaItems(mediaItems))
+
+        override fun onMediaButtonEvent(
+            mediaSession: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            if (intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+            val keyEvent = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                ?: return false
+            val dedicatedStepAction = when (keyEvent.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> HeadsetAction.Next
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> HeadsetAction.Previous
+                else -> null
+            }
+            if (dedicatedStepAction != null) {
+                val player = mediaSession.player
+                val singleAction = playerSettings?.singleVideoHeadsetAction ?: SingleVideoHeadsetAction.QueueOnly
+                if (player.mediaItemCount <= 1 && singleAction != SingleVideoHeadsetAction.QueueOnly) {
+                    if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                        executeHeadsetAction(
+                            player = player,
+                            action = dedicatedStepAction,
+                            singleVideoAction = singleAction,
+                            onStepInSessionQueue = ::broadcastHeadsetStep,
+                        )
+                    }
+                    return true
+                }
+                return false
+            }
+            return headsetButtonHandler?.onMediaKeyEvent(
+                keyCode = keyEvent.keyCode,
+                action = keyEvent.action,
+                repeatCount = keyEvent.repeatCount,
+            ) == true
+        }
+    }
+
+    private fun broadcastHeadsetStep(delta: Int) {
+        val session = mediaSession ?: return
+        val command = SessionCommand(ACTION_HEADSET_STEP_QUEUE, Bundle.EMPTY)
+        val args = Bundle().apply { putInt(EXTRA_HEADSET_STEP_DELTA, delta) }
+        session.broadcastCustomCommand(command, args)
     }
 }
 
@@ -154,3 +233,6 @@ internal fun MediaItem.extractAudioUri(): Uri? =
     mediaMetadata.extras?.getString(EXTRA_AUDIO_URI)?.takeIf { it.isNotBlank() }?.toUri()
 
 private const val EXTRA_AUDIO_URI = "app.n0ull140.localbiliplayer.extra.AUDIO_URI"
+internal const val EXTRA_PLATFORM_SESSION_TOKEN = "app.n0ull140.localbiliplayer.extra.PLATFORM_SESSION_TOKEN"
+internal const val ACTION_HEADSET_STEP_QUEUE = "app.n0ull140.localbiliplayer.action.HEADSET_STEP_QUEUE"
+internal const val EXTRA_HEADSET_STEP_DELTA = "delta"

@@ -3,6 +3,8 @@ package app.n0ull140.localbiliplayer.player
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.core.os.BundleCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -20,15 +22,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.lang.reflect.Proxy
+import android.media.session.MediaController as PlatformMediaController
+import android.media.session.MediaSession as PlatformMediaSession
 
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
@@ -185,6 +191,104 @@ class PlayerControllerPlayTest {
                 stopAndReleasePlayer(controller)
             }
         }
+    }
+
+    @Test
+    fun playbackServiceExposesPlatformTokenAndRoutesHeadsetMultiTapAndDedicatedMediaKeys() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val queue = listOf(
+            video(aid = "a_1", cid = "c_1", pageIndex = 1),
+            video(aid = "a_1", cid = "c_2", pageIndex = 2),
+            video(aid = "a_1", cid = "c_3", pageIndex = 3),
+        ).map(VideoItem::toPlaybackMediaItem)
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val controller = MediaController.Builder(context, token).buildAsync().get()
+        try {
+            val platformToken = withContext(Dispatchers.Main) {
+                controller.setMediaItems(queue, 0, 0L)
+                controller.playWhenReady = false
+                BundleCompat.getParcelable(
+                    controller.sessionExtras,
+                    EXTRA_PLATFORM_SESSION_TOKEN,
+                    PlatformMediaSession.Token::class.java,
+                )
+            }
+            assertNotNull(platformToken)
+            val platformController = PlatformMediaController(context, requireNotNull(platformToken))
+
+            fun sendMediaKey(keyCode: Int) {
+                platformController.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                platformController.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            }
+
+            // 蓝牙专用 NEXT 键零延迟直达下一集（0 -> 1）
+            sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            awaitCondition { withContext(Dispatchers.Main) { controller.currentMediaItemIndex == 1 } }
+
+            // 有线单键双击 KEYCODE_HEADSETHOOK 切到下一集（1 -> 2）
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            awaitCondition { withContext(Dispatchers.Main) { controller.currentMediaItemIndex == 2 } }
+
+            // 有线单键三击 KEYCODE_HEADSETHOOK 立即切回上一集（2 -> 1）
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            awaitCondition { withContext(Dispatchers.Main) { controller.currentMediaItemIndex == 1 } }
+
+            // 有线单键单击 KEYCODE_HEADSETHOOK 切换播放状态
+            val beforeToggle = withContext(Dispatchers.Main) { controller.playWhenReady }
+            sendMediaKey(KeyEvent.KEYCODE_HEADSETHOOK)
+            awaitCondition { withContext(Dispatchers.Main) { controller.playWhenReady != beforeToggle } }
+        } finally {
+            withContext(Dispatchers.Main) {
+                stopAndReleasePlayer(controller)
+            }
+        }
+    }
+
+    @Test
+    fun singleVideoHeadsetSwitchInListStepsThroughSessionQueueAndRestartsAfterThreshold() = runBlocking {
+        val events = mutableListOf<String>()
+        val v1 = video(aid = "a_1", cid = "c_1", pageIndex = 1)
+        val v2 = video(aid = "a_2", cid = "c_2", pageIndex = 1)
+        val stub = StubPlayer(tag = "single_step", events = events)
+        var capturedStep: ((Int) -> Unit)? = null
+        val controller = PlayerController(
+            connectPlayer = { onStep ->
+                capturedStep = onStep
+                stub.proxy
+            },
+            initialPlaybackMode = PlaybackMode.StopAfterCurrent,
+        )
+
+        controller.play(v1, queue = listOf(v1, v2))
+        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+
+        // 单集模式下按列表切下一集：保持单集模式，时间线替换为 v2
+        requireNotNull(capturedStep).invoke(1)
+        assertEquals(v2, controller.currentVideo.value)
+        assertEquals(listOf("a_2_c_2"), stub.mediaItems.map(MediaItem::mediaId))
+        assertEquals(PlaybackMode.StopAfterCurrent, controller.playbackMode.value)
+
+        // 超过 3 秒按上一集先回到本集开头，3 秒内再按上一集切回 v1
+        stub.currentPosition = 10_000L
+        requireNotNull(capturedStep).invoke(-1)
+        assertEquals(v2, controller.currentVideo.value)
+        assertEquals(0L, stub.currentPosition)
+
+        requireNotNull(capturedStep).invoke(-1)
+        assertEquals(v1, controller.currentVideo.value)
+        assertEquals(listOf("a_1_c_1"), stub.mediaItems.map(MediaItem::mediaId))
+    }
+
+    private suspend fun awaitCondition(timeoutMs: Long = 2_000L, predicate: suspend () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            delay(50L)
+        }
+        assertTrue("Condition was not met within ${timeoutMs}ms", predicate())
     }
 
     @Test
@@ -430,6 +534,7 @@ class PlayerControllerPlayTest {
                 "getDuration" -> duration
                 "getPlaybackState" -> playbackState
                 "getCurrentPosition" -> currentPosition
+                "getMaxSeekToPreviousPosition" -> 3_000L
                 "getMediaItemCount" -> mediaItems.size
                 "getCurrentMediaItemIndex" -> currentMediaItemIndex
                 "setMediaItems" -> {

@@ -42,6 +42,13 @@ enum class PlaybackMode(
     LoopList("列表循环", PlaybackScope.List, loops = true),
 }
 
+/** 单集队列（仅当前 1 条视频）时，按耳机上一曲 / 下一曲键的行为。 */
+enum class SingleVideoHeadsetAction(val label: String) {
+    QueueOnly("遵循单集模式（仅上一曲回开头）"),
+    SeekIncrement("快进 / 快退"),
+    SwitchInList("按当前列表切换上/下一集"),
+}
+
 /** 点击已删除的缓存视频时，对缓存列表中该条目的处理方式。 */
 enum class MissingVideoAction(val label: String) {
     RemoveFromList("从缓存列表中删除"),
@@ -110,6 +117,16 @@ class PlayerSettings(context: Context) {
             prefs.edit { putString(KEY_PLAYBACK_MODE, value.name) }
         }
 
+    /** 单集队列时，按耳机上一曲 / 下一曲键的行为。 */
+    var singleVideoHeadsetAction: SingleVideoHeadsetAction
+        get() = parseSettingEnum(
+            prefs.getString(KEY_SINGLE_VIDEO_HEADSET_ACTION, null),
+            SingleVideoHeadsetAction.QueueOnly,
+        )
+        set(value) {
+            prefs.edit { putString(KEY_SINGLE_VIDEO_HEADSET_ACTION, value.name) }
+        }
+
     /** 点击已删除的缓存视频时，从缓存列表删除或保留。 */
     var missingVideoAction: MissingVideoAction
         get() = parseSettingEnum(prefs.getString(KEY_MISSING_VIDEO_ACTION, null), MissingVideoAction.RemoveFromList)
@@ -126,6 +143,7 @@ class PlayerSettings(context: Context) {
         const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
         const val KEY_BACKGROUND_PLAYBACK = "backgroundPlayback"
         const val KEY_PLAYBACK_MODE = "playbackMode"
+        const val KEY_SINGLE_VIDEO_HEADSET_ACTION = "singleVideoHeadsetAction"
         const val KEY_MISSING_VIDEO_ACTION = "missingVideoAction"
     }
 }

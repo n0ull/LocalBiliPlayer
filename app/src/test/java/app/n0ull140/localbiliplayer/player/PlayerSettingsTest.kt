@@ -67,5 +67,13 @@ class PlayerSettingsTest {
         assertFalse(PlaybackMode.SequentialList.loops)
         assertEquals(PlaybackScope.List, PlaybackMode.LoopList.scope)
         assertTrue(PlaybackMode.LoopList.loops)
+
+        SingleVideoHeadsetAction.entries.forEach { action ->
+            assertEquals(action, parseSettingEnum(action.name, SingleVideoHeadsetAction.QueueOnly))
+        }
+        assertEquals(
+            SingleVideoHeadsetAction.QueueOnly,
+            parseSettingEnum("invalid", SingleVideoHeadsetAction.QueueOnly),
+        )
     }
 }

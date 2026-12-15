@@ -14,14 +14,14 @@ ui (Compose 页面与状态)
 
 - `model`：放纯数据结构和少量值校验（如 `VideoItem`、`SubtitleTrack`、`SubtitleStyleProfile`）。除了 `VideoItem` 用了 `android.net.Uri`，其余都是纯 Kotlin，不碰 IO 和 UI。
 - `cache`：以 `CacheRepository` 为对外入口，负责 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查和扫描快照（`ScanResultStore`）。
-- `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，由 `PlayerController` 在会话内复用 `MediaController` 连接，统一管住播放队列、播放模式（`PlaybackMode`）、倍速和音轨状态，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
+- `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，配合 `HeadsetButtonHandler` 处理有线单键耳机连击与蓝牙媒体键分发；由 `PlayerController` 在会话内复用 `MediaController` 连接，统一管住播放队列、播放模式（`PlaybackMode`）、倍速、音轨状态与平台会话 Token，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
 - `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责，页面状态放在 `ListState` 和 `PlayerState`。
 
 ## 视频是怎么播出来的
 
 1. **授权并扫描**：在设置的验证页里通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标并发扫完目录、解析 `entry.json`，结果存进 `ScanResultStore`（私有 `scan_result.json`）。因为 SAF 遍历几百个目录要十多秒，所以首页启动直接读快照秒开，重新扫描交给用户手动触发，扫描完成后在首页以 Snackbar 提示更新结果。
 2. **播放前再查可用性与 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频前，先由 `CacheRepository.checkPlayability` 检查 `video.m4s`、`audio.m4s` 与 `index.json`，确认文件仍在且没有 DRM 保护；若原视频已被外部删除，留在列表页提示用户，并按设置项 `PlayerSettings.missingVideoAction`（默认从列表与 `scan_result.json` 移除，也可改为保留）处理，播放页内切换分 P 时同样按该设置兜底。
-3. **合并音视频流、播放队列与后台播放**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，并启用 `mediaPlayback` 前台服务、音频焦点与本地唤醒锁（`WAKE_MODE_LOCAL`）。进入播放页时，`ListState.buildPlaybackQueueSnapshot` 将首页当前筛选、排序、搜索结果展平为本次会话队列快照，交给 `PlayerController` 复用同一条 `MediaController` 连接管理；`PlaybackMode`（播完暂停 / 单集循环 / 分 P 连播 / 分 P 循环 / 列表连播 / 列表循环，由 `PlayerSettings.playbackMode` 持久化并与播放页同步）决定 `ExoPlayer` 当前加载的队列范围与循环模式，支持熄屏后台自动连播、无重载切换模式与失效条目自动跳过。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。
+3. **合并音视频流、播放队列、后台播放与耳机线控**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，并启用 `mediaPlayback` 前台服务、音频焦点、拔耳机自动暂停（`setHandleAudioBecomingNoisy`）与本地唤醒锁（`WAKE_MODE_LOCAL`）。进入播放页时，`ListState.buildPlaybackQueueSnapshot` 将首页当前筛选、排序、搜索结果展平为本次会话队列快照，交给 `PlayerController` 复用同一条 `MediaController` 连接管理；`PlaybackMode`（播完暂停 / 单集循环 / 分 P 连播 / 分 P 循环 / 列表连播 / 列表循环，由 `PlayerSettings.playbackMode` 持久化并与播放页同步）决定 `ExoPlayer` 当前加载的队列范围与循环模式，支持熄屏后台自动连播、无重载切换模式与失效条目自动跳过。耳机线控统一在 `PlaybackService` 的 `onMediaButtonEvent` 入口处理：`HeadsetButtonHandler` 解析有线单键（`KEYCODE_HEADSETHOOK`）的单击播放/暂停、双击下一集、三击上一集，其余专用媒体键交由 Media3 零延迟分发；单集队列下上下曲按键的行为可由 `PlayerSettings.singleVideoHeadsetAction` 配置（遵循单集模式 / 快进快退 / 按当前列表切换上下集）；`PlayerScreen` 将 `PlaybackService` 发布的平台会话 Token 绑定到 `Activity.mediaController`，由 `MainActivity.dispatchKeyEvent` 把前台硬件媒体键转发到同一入口，保证锁屏、前台与后台行为一致。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。
 4. **后台按需读字幕**：进入播放页后，再由 `CacheRepository.loadSubtitles` 在后台读取并解析 `subtitles/*.subtitle`，不拖慢起播速度。
 
 ## 为什么这样选
@@ -64,7 +64,6 @@ download/<aid>/c_<cid>/
 - **缓存快照协调偏浅（`#9`）**：`ScanResultStore` 目前由 `MainActivity` 构造并由 `ListState` 协调 `sourceUri` 校验、快照落盘与 `IOException` 容错；后续做合集/缓存扩展（`#4`）时，适合收进 `CacheRepository` 背后，使 UI 只面对单一缓存入口。
 - **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；后续叠加合集、时间轴章节或手势时，可将播放会话级协调收拢为窄接口深模块。
 - **顺带发现（现状可接受）**：
-  - `PlaybackService` 默认启用了 `setHandleAudioBecomingNoisy(true)`（拔出耳机自动暂停），与耳机线控（`#2`）相邻但属标准媒体行为，保持现状。
   - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`playbackMode` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
 
 **以后再做（当前未实现）**
