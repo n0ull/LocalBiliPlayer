@@ -75,6 +75,13 @@ class PlayerSettings(context: Context) {
             prefs.edit { putBoolean(KEY_SUBTITLES_ENABLED, value) }
         }
 
+    /** 切到后台或锁屏时继续播放音频并展示媒体通知（播放页切换会同步记住）。 */
+    var backgroundPlayback: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
+        set(value) {
+            prefs.edit { putBoolean(KEY_BACKGROUND_PLAYBACK, value) }
+        }
+
     /** 点击已删除的缓存视频时，从缓存列表删除或保留。 */
     var missingVideoAction: MissingVideoAction
         get() = parseSettingEnum(prefs.getString(KEY_MISSING_VIDEO_ACTION, null), MissingVideoAction.RemoveFromList)
@@ -89,6 +96,7 @@ class PlayerSettings(context: Context) {
         const val KEY_LANDSCAPE = "landscapeDefault"
         const val KEY_AUTO_RESUME = "autoResume"
         const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
+        const val KEY_BACKGROUND_PLAYBACK = "backgroundPlayback"
         const val KEY_MISSING_VIDEO_ACTION = "missingVideoAction"
     }
 }

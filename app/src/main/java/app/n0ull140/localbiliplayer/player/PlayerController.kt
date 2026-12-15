@@ -1,8 +1,9 @@
 package app.n0ull140.localbiliplayer.player
 
+import android.content.ComponentName
 import android.content.Context
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -10,15 +11,17 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import app.n0ull140.localbiliplayer.model.VideoItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** 播放进度快照（用于续播落盘）。 */
 data class PlaybackPosition(
@@ -50,19 +53,23 @@ data class AudioTracksState(
 }
 
 /**
- * 封装 Media3：把分离的 video.m4s + audio.m4s 合并为一个时间线播放，
- * 并统一维护播放器实例与倍速、单集循环、续播起播及进度快照读取。
+ * 封装 Media3：通过 [PlaybackService] 托管合并后的 video.m4s + audio.m4s 播放，
+ * 并统一维护播放器连接与倍速、单集循环、音轨、续播起播及进度快照读取。
  */
 @UnstableApi
 class PlayerController internal constructor(
-    private val createPlayer: (VideoItem, Long) -> Player,
+    private val createPlayer: suspend (VideoItem, Long) -> Player,
+    private val releasePlayer: (Player) -> Unit = Player::release,
     private val onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
 ) {
     constructor(
         context: Context,
         onProgressCheckpoint: (PlaybackPosition) -> Unit = {},
     ) : this(
-        createPlayer = { video, startPositionMs -> createExoPlayer(context, video, startPositionMs) },
+        createPlayer = { video, startPositionMs ->
+            connectAndPlayInService(context, video, startPositionMs)
+        },
+        releasePlayer = ::stopAndReleasePlayer,
         onProgressCheckpoint = onProgressCheckpoint,
     )
 
@@ -138,9 +145,17 @@ class PlayerController internal constructor(
         }
     }
 
-    fun play(video: VideoItem, startPositionMs: Long = 0L) {
+    suspend fun play(video: VideoItem, startPositionMs: Long = 0L) {
         release()
-        attachPlayer(createPlayer(video, startPositionMs.coerceAtLeast(0L)))
+        val nextPlayer = try {
+            createPlayer(video, startPositionMs.coerceAtLeast(0L))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            _hasPlayerError.value = true
+            return
+        }
+        attachPlayer(nextPlayer)
     }
 
     internal fun attachPlayer(nextPlayer: Player) {
@@ -159,6 +174,28 @@ class PlayerController internal constructor(
         current.seekTo(0L)
         current.playWhenReady = true
         _positionDiscontinuityTick.value++
+    }
+
+    /** 切到后台时暂停当前活跃播放；仅在调用前处于播放/待播且未结束未报错时返回 true。 */
+    fun pauseForBackground(): Boolean {
+        val current = _player.value ?: return false
+        val wasActive = current.playWhenReady &&
+            current.playbackState != Player.STATE_IDLE &&
+            current.playbackState != Player.STATE_ENDED &&
+            current.playerError == null
+        if (!wasActive) return false
+        current.playWhenReady = false
+        return true
+    }
+
+    /** 切回前台时恢复此前因切后台自动暂停的播放。 */
+    fun resumeFromBackground() {
+        val current = _player.value ?: return
+        val canResume = current.playbackState != Player.STATE_IDLE &&
+            current.playbackState != Player.STATE_ENDED &&
+            current.playerError == null
+        if (!canResume) return
+        current.playWhenReady = true
     }
 
     fun currentPositionMs(): Long = _player.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
@@ -249,7 +286,7 @@ class PlayerController internal constructor(
         _hasPlayerError.value = false
         _audioTracks.value = AudioTracksState()
         current.removeListener(playerListener)
-        current.release()
+        releasePlayer(current)
     }
 
     private fun refreshAudioTracks(target: Player? = _player.value) {
@@ -285,23 +322,69 @@ class PlayerController internal constructor(
 }
 
 @UnstableApi
-private fun createExoPlayer(context: Context, video: VideoItem, startPositionMs: Long): ExoPlayer {
-    val dataSourceFactory = DefaultDataSource.Factory(context)
-    val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-        .createMediaSource(MediaItem.fromUri(video.videoUri))
-    val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-        .createMediaSource(MediaItem.fromUri(video.audioUri))
-    val merged = MergingMediaSource(videoSource, audioSource)
-
-    return ExoPlayer.Builder(context).build().apply {
-        if (startPositionMs > 0L) {
-            setMediaSource(merged, startPositionMs)
-        } else {
-            setMediaSource(merged)
-        }
-        prepare()
-        playWhenReady = true
+private suspend fun connectAndPlayInService(
+    context: Context,
+    video: VideoItem,
+    startPositionMs: Long,
+): MediaController {
+    val controller = connectMediaController(context)
+    if (controller.isCommandAvailable(Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
+        controller.trackSelectionParameters = controller.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .build()
     }
+    val mediaItem = video.toPlaybackMediaItem()
+    if (startPositionMs > 0L) {
+        controller.setMediaItem(mediaItem, startPositionMs)
+    } else {
+        controller.setMediaItem(mediaItem)
+    }
+    controller.prepare()
+    controller.playWhenReady = true
+    return controller
+}
+
+@UnstableApi
+private suspend fun connectMediaController(context: Context): MediaController {
+    val appContext = context.applicationContext
+    val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+    val future = MediaController.Builder(appContext, token).buildAsync()
+    return suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation {
+            MediaController.releaseFuture(future)
+        }
+        future.addListener(
+            {
+                try {
+                    val controller = future.get()
+                    if (continuation.isActive) {
+                        continuation.resume(controller)
+                    } else {
+                        controller.release()
+                    }
+                } catch (error: CancellationException) {
+                    continuation.cancel(error)
+                } catch (error: Throwable) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(error)
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
+    }
+}
+
+internal fun stopAndReleasePlayer(player: Player) {
+    if (player.isCommandAvailable(Player.COMMAND_STOP)) {
+        player.stop()
+    }
+    if (player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+        player.clearMediaItems()
+    }
+    player.release()
 }
 
 internal fun extractAudioTracksState(

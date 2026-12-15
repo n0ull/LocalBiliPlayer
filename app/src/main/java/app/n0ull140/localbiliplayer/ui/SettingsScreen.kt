@@ -67,6 +67,7 @@ fun SettingsScreen(
     var dialogItem by remember { mutableStateOf<SettingItem?>(null) }
     var autoResume by remember { mutableStateOf(playerSettings.autoResume) }
     var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
+    var backgroundPlayback by remember { mutableStateOf(playerSettings.backgroundPlayback) }
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val themeMode by themeStore.mode.collectAsState()
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
@@ -167,6 +168,20 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { onOpenSubtitleStyle() },
             ) {
                 Text("字幕样式")
+            }
+            ListItem(
+                supportingContent = { Text("切到后台或锁屏时继续播放音频并显示媒体通知") },
+                trailingContent = { Switch(checked = backgroundPlayback, onCheckedChange = null) },
+                modifier = Modifier.toggleable(
+                    value = backgroundPlayback,
+                    role = Role.Switch,
+                    onValueChange = { enabled ->
+                        backgroundPlayback = enabled
+                        playerSettings.backgroundPlayback = enabled
+                    },
+                ),
+            ) {
+                Text("后台播放")
             }
             ListItem(
                 supportingContent = { Text("打开视频时从上次播放位置继续") },

@@ -338,6 +338,62 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun pauseForBackgroundOnlyPausesActivePlaybackAndResumeRestoresPlayableState() {
+        val controller = PlayerController(createPlayer = { _, _ -> error("unused") })
+        assertFalse(controller.pauseForBackground())
+
+        val playing = FakePlayer(
+            playbackState = Player.STATE_READY,
+            isPlaying = true,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(playing.proxy)
+        assertTrue(controller.pauseForBackground())
+        assertFalse(playing.playWhenReady)
+        assertFalse(controller.isPlaying.value)
+
+        // 手动或已暂停时再进后台不标记自动恢复
+        assertFalse(controller.pauseForBackground())
+
+        controller.resumeFromBackground()
+        assertTrue(playing.playWhenReady)
+        assertTrue(controller.isPlaying.value)
+
+        // 结束、空闲或报错状态下既不触发后台暂停也不触发恢复
+        val ended = FakePlayer(
+            playbackState = Player.STATE_ENDED,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(ended.proxy)
+        assertFalse(controller.pauseForBackground())
+        ended.playWhenReady = false
+        controller.resumeFromBackground()
+        assertFalse(ended.playWhenReady)
+
+        val idle = FakePlayer(
+            playbackState = Player.STATE_IDLE,
+            playWhenReady = true,
+        )
+        controller.attachPlayer(idle.proxy)
+        assertFalse(controller.pauseForBackground())
+        idle.playWhenReady = false
+        controller.resumeFromBackground()
+        assertFalse(idle.playWhenReady)
+
+        val error = object : PlaybackException("failed", null, ERROR_CODE_IO_UNSPECIFIED, Bundle.EMPTY, 0L) {}
+        val errored = FakePlayer(
+            playbackState = Player.STATE_READY,
+            playWhenReady = true,
+            playerError = error,
+        )
+        controller.attachPlayer(errored.proxy)
+        assertFalse(controller.pauseForBackground())
+        errored.playWhenReady = false
+        controller.resumeFromBackground()
+        assertFalse(errored.playWhenReady)
+    }
+
+    @Test
     fun formatAudioTrackLabelFormatsMetadataAndDisambiguatesDuplicatesAndSummary() {
         assertEquals(
             "默认音轨",

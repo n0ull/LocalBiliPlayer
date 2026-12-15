@@ -222,6 +222,8 @@ private fun PlayerScreenBody(
         )
     }
     var activeSubtitleLines by remember(video) { mutableStateOf<List<String>>(emptyList()) }
+    var backgroundPlayback by remember(settings) { mutableStateOf(settings.backgroundPlayback) }
+    var pausedByBackground by remember(video) { mutableStateOf(false) }
 
     LaunchedEffect(state.orientation, state.showSystemBars) {
         onWindowStateChanged(state.orientation, state.showSystemBars)
@@ -257,10 +259,22 @@ private fun PlayerScreenBody(
             controller.release()
         }
     }
-    DisposableEffect(lifecycleOwner, controller, saveProgress) {
+    DisposableEffect(lifecycleOwner, controller, saveProgress, backgroundPlayback) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                saveProgress(controller.currentPosition())
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    saveProgress(controller.currentPosition())
+                    if (!backgroundPlayback) {
+                        pausedByBackground = controller.pauseForBackground()
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (pausedByBackground) {
+                        pausedByBackground = false
+                        controller.resumeFromBackground()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -522,6 +536,14 @@ private fun PlayerScreenBody(
                         audioTracksState = audioTracksState,
                         playbackSpeed = playbackSpeed,
                         repeatOne = repeatOne,
+                        backgroundPlayback = backgroundPlayback,
+                        onToggleBackgroundPlayback = {
+                            val next = !backgroundPlayback
+                            backgroundPlayback = next
+                            settings.backgroundPlayback = next
+                            if (next) pausedByBackground = false
+                            state.dismissPanel()
+                        },
                         isPlaying = isPlaying,
                         positionDiscontinuityTick = positionDiscontinuityTick,
                         onSelectPart = onSelectPart,
@@ -553,6 +575,8 @@ private fun ColumnScope.PlaybackPanelContent(
     audioTracksState: AudioTracksState,
     playbackSpeed: Float,
     repeatOne: Boolean,
+    backgroundPlayback: Boolean,
+    onToggleBackgroundPlayback: () -> Unit,
     isPlaying: Boolean,
     positionDiscontinuityTick: Int,
     onSelectPart: (VideoItem) -> Unit,
@@ -577,6 +601,11 @@ private fun ColumnScope.PlaybackPanelContent(
                     controller.setRepeatOne(!repeatOne)
                     state.dismissPanel()
                 },
+            )
+            MenuRow(
+                text = "后台播放",
+                trailing = if (backgroundPlayback) "✓" else null,
+                onClick = onToggleBackgroundPlayback,
             )
         }
         PlaybackPanel.Media -> {
