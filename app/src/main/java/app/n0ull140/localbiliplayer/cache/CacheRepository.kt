@@ -78,12 +78,47 @@ class CacheRepository(
     }
 
     suspend fun checkPlayability(video: VideoItem): CachePlayability = withContext(Dispatchers.IO) {
-        val uri = video.indexUri ?: return@withContext CachePlayability.Playable
+        val treeUri = savedTreeUri()
+        if (treeUri != null && !hasReadAccess(treeUri)) {
+            return@withContext CachePlayability.NoPermission
+        }
+        val resolver = context.contentResolver
+        val indexUri = video.indexUri
         evaluatePlayability(
-            readIndexText = {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+            readIndexText = indexUri?.let { uri ->
+                { resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }
             },
+            checkVideoReadable = {
+                resolver.openInputStream(video.videoUri)?.use { true } ?: false
+            },
+            checkAudioReadable = {
+                resolver.openInputStream(video.audioUri)?.use { true } ?: false
+            },
+            hasTreeAccess = { isTreeAccessible(treeUri) },
         )
+    }
+
+    private fun isTreeAccessible(treeUri: Uri?): Boolean {
+        if (treeUri == null || !hasReadAccess(treeUri)) return false
+        return try {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            context.contentResolver.query(
+                rootDocUri,
+                arrayOf(Document.COLUMN_DOCUMENT_ID),
+                null,
+                null,
+                null,
+            )?.use { it.moveToFirst() } == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
     }
 
     suspend fun loadSubtitles(video: VideoItem): List<SubtitleTrack> = withContext(Dispatchers.IO) {
@@ -120,6 +155,8 @@ class CacheRepository(
             emptyList()
         } catch (_: IllegalArgumentException) {
             emptyList()
+        } catch (_: IllegalStateException) {
+            emptyList()
         }
     }
 
@@ -135,16 +172,46 @@ class CacheRepository(
     }
 }
 
+private sealed interface SafReadResult<out T> {
+    data class Value<T>(val value: T) : SafReadResult<T>
+    data class Failed(val playability: CachePlayability) : SafReadResult<Nothing>
+}
+
+private inline fun <T> runSafRead(
+    hasTreeAccess: () -> Boolean,
+    block: () -> T,
+): SafReadResult<T> = try {
+    SafReadResult.Value(block())
+} catch (_: SecurityException) {
+    val result = if (hasTreeAccess()) CachePlayability.FileUnavailable else CachePlayability.NoPermission
+    SafReadResult.Failed(result)
+} catch (_: IOException) {
+    SafReadResult.Failed(CachePlayability.FileUnavailable)
+} catch (_: IllegalArgumentException) {
+    SafReadResult.Failed(CachePlayability.FileUnavailable)
+} catch (_: IllegalStateException) {
+    SafReadResult.Failed(CachePlayability.FileUnavailable)
+}
+
 internal fun evaluatePlayability(
-    readIndexText: () -> String?,
+    readIndexText: (() -> String?)?,
     hasDrm: (String) -> Boolean = EntryJsonParser::hasDrm,
+    checkVideoReadable: () -> Boolean = { true },
+    checkAudioReadable: () -> Boolean = { true },
+    hasTreeAccess: () -> Boolean = { false },
 ): CachePlayability {
-    val text = try {
-        readIndexText()
-    } catch (_: SecurityException) {
-        return CachePlayability.NoPermission
-    } catch (_: IOException) {
-        return CachePlayability.FileUnavailable
+    when (val videoResult = runSafRead(hasTreeAccess, checkVideoReadable)) {
+        is SafReadResult.Failed -> return videoResult.playability
+        is SafReadResult.Value -> if (!videoResult.value) return CachePlayability.Unreadable
+    }
+    when (val audioResult = runSafRead(hasTreeAccess, checkAudioReadable)) {
+        is SafReadResult.Failed -> return audioResult.playability
+        is SafReadResult.Value -> if (!audioResult.value) return CachePlayability.Unreadable
+    }
+    if (readIndexText == null) return CachePlayability.Playable
+    val text = when (val indexResult = runSafRead(hasTreeAccess, readIndexText)) {
+        is SafReadResult.Failed -> return indexResult.playability
+        is SafReadResult.Value -> indexResult.value
     }
     if (text == null) return CachePlayability.Unreadable
     return if (hasDrm(text)) CachePlayability.DrmProtected else CachePlayability.Playable
@@ -162,6 +229,8 @@ internal fun loadSubtitleTracks(
         } catch (_: IOException) {
             null
         } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: IllegalStateException) {
             null
         } ?: return@mapNotNull null
         BiliSubtitleParser.parse(name, text)

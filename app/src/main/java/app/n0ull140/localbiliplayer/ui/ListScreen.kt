@@ -49,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -72,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -84,20 +88,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.R
 import app.n0ull140.localbiliplayer.model.VideoItem
+import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import coil.compose.AsyncImage
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ListScreen(
     state: ListState,
     progressStore: PlaybackProgressStore,
     autoResume: Boolean,
+    missingVideoAction: MissingVideoAction,
     onOpenSettings: () -> Unit,
-    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
+    onOpenVideo: (VideoItem) -> Unit,
 ) {
     LaunchedEffect(state) { state.showSavedDirectory() }
 
+    val resources = LocalResources.current
+    val openScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val hasFilter = state.filter.isActive
     val canShowLibrary = state.status != LibraryStatus.NEEDS_DIRECTORY
     val titleSearch = state.titleSearch
@@ -108,6 +118,7 @@ internal fun ListScreen(
     var showSort by remember(showVideoList) { mutableStateOf(false) }
     var focusSearchOnOpen by remember(showVideoList) { mutableStateOf(false) }
     var titleInputHasFocus by remember { mutableStateOf(false) }
+    var checkingVideo by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     val dismissSearchKeyboard = rememberDismissSearchKeyboard()
     val isScanning = state.status == LibraryStatus.SCANNING
@@ -122,6 +133,34 @@ internal fun ListScreen(
         state.closeSearch()
     }
 
+    fun openVideo(video: VideoItem, parts: List<VideoItem>, fromGroupRow: Boolean) {
+        finishTitleInput()
+        if (checkingVideo) return
+        checkingVideo = true
+        openScope.launch {
+            val result = try {
+                state.checkBeforeOpen(video, parts, fromGroupRow, missingVideoAction)
+            } finally {
+                checkingVideo = false
+            }
+            when (result) {
+                VideoOpenCheckResult.Open -> onOpenVideo(video)
+                is VideoOpenCheckResult.Missing -> {
+                    val message = when {
+                        !result.removedFromCache -> resources.getString(R.string.library_video_deleted_kept)
+                        result.groupStillHasParts -> resources.getString(
+                            R.string.library_video_deleted_parts_removed,
+                            result.removedCount,
+                        )
+                        else -> resources.getString(R.string.library_video_deleted_removed)
+                    }
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+    }
+
     val canCloseSearch = showVideoList && searchIsOpen && !showFilters && !showSort
     BackHandler(enabled = canCloseSearch, onBack = ::closeSearch)
     LaunchedEffect(titleSearch) {
@@ -131,6 +170,7 @@ internal fun ListScreen(
         }
     }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column {
                 TopAppBar(
@@ -210,10 +250,7 @@ internal fun ListScreen(
                     finishTitleInput()
                     showSort = true
                 },
-                onOpenVideo = { video, parts ->
-                    finishTitleInput()
-                    onOpenVideo(video, parts)
-                },
+                onOpenVideo = ::openVideo,
                 modifier = Modifier.padding(
                     start = padding.calculateStartPadding(layoutDirection),
                     top = padding.calculateTopPadding(),
@@ -238,7 +275,7 @@ private fun LibraryVideos(
     progressStore: PlaybackProgressStore,
     autoResume: Boolean,
     onOpenSort: () -> Unit,
-    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
+    onOpenVideo: (VideoItem, List<VideoItem>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visibleGroups = state.visibleGroups
@@ -332,7 +369,7 @@ private fun LibraryVideos(
                             allPartsExpanded = allPartsExpanded,
                             isPartTitleMatch = isPartTitleMatch,
                             onPlay = {
-                                onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts)
+                                onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts, true)
                             },
                             onToggleExpand = if (canToggleParts) {
                                 { state.toggleGroupExpanded(group.aid, isPartTitleMatch) }
@@ -351,7 +388,7 @@ private fun LibraryVideos(
                             part = part,
                             resumePositionMs = resumeMs,
                             matchesSearch = part in matchedParts,
-                            onClick = { onOpenVideo(part, group.parts) },
+                            onClick = { onOpenVideo(part, group.parts, false) },
                         )
                     }
                 }

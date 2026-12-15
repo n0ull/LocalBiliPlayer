@@ -145,8 +145,9 @@ fun PlayerScreen(
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    parts: List<VideoItem> = listOf(video),
-    onSelectPart: (VideoItem) -> Unit = {},
+    parts: List<VideoItem>,
+    onSelectPart: (VideoItem) -> Unit,
+    onMissingVideoRemoved: (VideoItem) -> Unit,
     onBack: () -> Unit,
 ) {
     // 窗口方向与系统栏状态挂在 aid 级，避免多 P 切换时销毁重建触发竖屏闪屏。
@@ -169,6 +170,7 @@ fun PlayerScreen(
                 windowShowSystemBars = showBars
             },
             onSelectPart = onSelectPart,
+            onMissingVideoRemoved = onMissingVideoRemoved,
             onBack = onBack,
         )
     }
@@ -185,6 +187,7 @@ private fun PlayerScreenBody(
     subtitleStyleStore: SubtitleStyleStore,
     onWindowStateChanged: (ScreenOrientation, Boolean) -> Unit,
     onSelectPart: (VideoItem) -> Unit,
+    onMissingVideoRemoved: (VideoItem) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -208,7 +211,8 @@ private fun PlayerScreenBody(
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val orderedParts = remember(parts, video) { parts.ifEmpty { listOf(video) } }
-    val hasMultipleParts = orderedParts.size > 1
+    val hasOtherPart = orderedParts.any { it.aid != video.aid || it.cid != video.cid }
+    val hasMultipleParts = orderedParts.size > 1 || hasOtherPart
 
     val state = remember(video, settings) {
         PlayerState(
@@ -232,7 +236,13 @@ private fun PlayerScreenBody(
         }
     }
     LaunchedEffect(controller, repository, video) {
-        val problem = repository.checkPlayability(video).toBlockReason()
+        val playability = repository.checkPlayability(video)
+        val removedFromCache = playability == CachePlayability.FileUnavailable &&
+            settings.missingVideoAction.shouldRemoveFromList
+        if (removedFromCache) {
+            onMissingVideoRemoved(video)
+        }
+        val problem = playability.toBlockReason(removedFromCache = removedFromCache)
         state.onBlockReasonResolved(problem)
         if (problem == null) {
             val resumePositionMs = if (settings.autoResume) progressStore.load(video) else null
@@ -340,7 +350,7 @@ private fun PlayerScreenBody(
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setErrorMessageProvider { error ->
                         val message = when (error.errorCode) {
-                            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "缓存文件已不可用，请返回列表刷新"
+                            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "视频已删除或缓存不可用，请返回列表刷新"
                             PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "无法读取缓存，请在设置中重新授权"
                             else -> "无法播放此缓存"
                         }
@@ -1234,10 +1244,14 @@ private fun ResizeMode.toMedia3ResizeMode(): Int = when (this) {
     ResizeMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
 }
 
-internal fun CachePlayability.toBlockReason(): String? = when (this) {
+internal fun CachePlayability.toBlockReason(removedFromCache: Boolean): String? = when (this) {
     CachePlayability.Playable -> null
     CachePlayability.NoPermission -> "无法读取缓存，请在设置中重新授权"
-    CachePlayability.FileUnavailable -> "缓存文件已不可用，请返回列表刷新"
+    CachePlayability.FileUnavailable -> if (removedFromCache) {
+        "视频已删除，已从缓存列表中移除"
+    } else {
+        "视频已删除，请返回列表刷新"
+    }
     CachePlayability.Unreadable -> "无法读取缓存，请返回列表刷新后重试"
     CachePlayability.DrmProtected -> "此缓存受 DRM 保护，无法播放"
 }

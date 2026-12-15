@@ -20,7 +20,7 @@ ui (Compose 页面与状态)
 ## 视频是怎么播出来的
 
 1. **授权并扫描**：在设置的验证页里通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标并发扫完目录、解析 `entry.json`，结果存进 `ScanResultStore`（私有 `scan_result.json`）。因为 SAF 遍历几百个目录要十多秒，所以首页启动直接读快照秒开，重新扫描交给用户手动触发。
-2. **播放前再查 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频时，再由 `CacheRepository.checkPlayability` 读 `index.json`，确认文件还在且没有 DRM 保护。
+2. **播放前再查可用性与 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频前，先由 `CacheRepository.checkPlayability` 检查 `video.m4s`、`audio.m4s` 与 `index.json`，确认文件仍在且没有 DRM 保护；若原视频已被外部删除，留在列表页提示用户，并按设置项 `PlayerSettings.missingVideoAction`（默认从列表与 `scan_result.json` 移除，也可改为保留）处理，播放页内切换分 P 时同样按该设置兜底。
 3. **合并音视频流播放**：`PlayerController` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线放进 `ExoPlayer`。
 4. **后台按需读字幕**：进入播放页后，再由 `CacheRepository.loadSubtitles` 在后台读取并解析 `subtitles/*.subtitle`，不拖慢起播速度。
 
