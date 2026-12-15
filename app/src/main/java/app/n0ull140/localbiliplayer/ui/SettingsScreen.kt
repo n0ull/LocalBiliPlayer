@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
@@ -40,21 +39,23 @@ import app.n0ull140.localbiliplayer.player.PlayerSettings
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
-import app.n0ull140.localbiliplayer.player.parseSettingEnum
 
-private data class Choice(val label: String, val value: String)
+private data class Choice(
+    val label: String,
+    val selected: Boolean,
+    val onSelect: () -> Unit,
+)
 
 private data class SettingItem(
     val title: String,
     val options: List<Choice>,
-    val selectedValue: String,
-    val onSelect: (String) -> Unit,
-)
+) {
+    val selectedLabel: String get() = options.firstOrNull(Choice::selected)?.label.orEmpty()
+}
 
 /** 设置页：入口 + 数据驱动的选项列表（新增设置只需加一条 item）。 */
 @Composable
 fun SettingsScreen(
-    repository: CacheRepository,
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
@@ -74,34 +75,40 @@ fun SettingsScreen(
     val items = listOf(
         SettingItem(
             title = "深色模式",
-            options = ThemeMode.entries.map { Choice(it.label, it.name) },
-            selectedValue = themeMode.name,
-            onSelect = { themeStore.setMode(parseThemeMode(it)) },
+            options = ThemeMode.entries.map { mode ->
+                Choice(mode.label, selected = mode == themeMode) { themeStore.setMode(mode) }
+            },
         ),
         SettingItem(
             title = "默认适应模式",
-            options = ResizeMode.entries.map { Choice(it.label, it.name) },
-            selectedValue = playerSettings.resizeMode.name,
-            onSelect = { playerSettings.resizeMode = parseSettingEnum(it, ResizeMode.Fit) },
+            options = ResizeMode.entries.map { mode ->
+                Choice(mode.label, selected = mode == playerSettings.resizeMode) {
+                    playerSettings.resizeMode = mode
+                }
+            },
         ),
         SettingItem(
             title = "竖屏视频默认方向",
-            options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
-            selectedValue = playerSettings.portraitDefault.name,
-            onSelect = { playerSettings.portraitDefault = parseSettingEnum(it, ScreenOrientation.Portrait) },
+            options = ScreenOrientation.entries.map { orientation ->
+                Choice(orientation.label, selected = orientation == playerSettings.portraitDefault) {
+                    playerSettings.portraitDefault = orientation
+                }
+            },
         ),
         SettingItem(
             title = "横屏视频默认方向",
-            options = ScreenOrientation.entries.map { Choice(it.label, it.name) },
-            selectedValue = playerSettings.landscapeDefault.name,
-            onSelect = { playerSettings.landscapeDefault = parseSettingEnum(it, ScreenOrientation.Landscape) },
+            options = ScreenOrientation.entries.map { orientation ->
+                Choice(orientation.label, selected = orientation == playerSettings.landscapeDefault) {
+                    playerSettings.landscapeDefault = orientation
+                }
+            },
         ),
         SettingItem(
             title = "点击已删除视频时",
-            options = MissingVideoAction.entries.map { Choice(it.label, it.name) },
-            selectedValue = playerSettings.missingVideoAction.name,
-            onSelect = {
-                playerSettings.missingVideoAction = parseSettingEnum(it, MissingVideoAction.RemoveFromList)
+            options = MissingVideoAction.entries.map { action ->
+                Choice(action.label, selected = action == playerSettings.missingVideoAction) {
+                    playerSettings.missingVideoAction = action
+                }
             },
         ),
     )
@@ -126,23 +133,22 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             ListItem(
-                headlineContent = { Text("验证 / 缓存扫描") },
                 supportingContent = { Text("授权与扫描诊断") },
                 modifier = Modifier.clickable { onOpenVerify() },
-            )
+            ) {
+                Text("验证 / 缓存扫描")
+            }
             HorizontalDivider()
             items.forEach { item ->
                 ListItem(
-                    headlineContent = { Text(item.title) },
-                    supportingContent = {
-                        Text(item.options.firstOrNull { it.value == item.selectedValue }?.label ?: "")
-                    },
+                    supportingContent = { Text(item.selectedLabel) },
                     modifier = Modifier.clickable { dialogItem = item },
-                )
+                ) {
+                    Text(item.title)
+                }
             }
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("默认开启字幕") },
                 supportingContent = { Text("有本地字幕时自动开启（播放页切换会同步记住）") },
                 trailingContent = { Switch(checked = subtitlesEnabled, onCheckedChange = null) },
                 modifier = Modifier.toggleable(
@@ -153,14 +159,16 @@ fun SettingsScreen(
                         playerSettings.subtitlesEnabled = enabled
                     },
                 ),
-            )
+            ) {
+                Text("默认开启字幕")
+            }
             ListItem(
-                headlineContent = { Text("字幕样式") },
                 supportingContent = { Text(SubtitleStyleDefaults.summary(subtitleStyleState.activeProfile)) },
                 modifier = Modifier.clickable { onOpenSubtitleStyle() },
-            )
+            ) {
+                Text("字幕样式")
+            }
             ListItem(
-                headlineContent = { Text("自动续播") },
                 supportingContent = { Text("打开视频时从上次播放位置继续") },
                 trailingContent = { Switch(checked = autoResume, onCheckedChange = null) },
                 modifier = Modifier.toggleable(
@@ -171,16 +179,19 @@ fun SettingsScreen(
                         playerSettings.autoResume = enabled
                     },
                 ),
-            )
+            ) {
+                Text("自动续播")
+            }
             ListItem(
-                headlineContent = { Text("清除续播记录") },
                 supportingContent = {
                     Text(if (progressCount > 0) "已记录 $progressCount 个视频的播放进度" else "暂无续播记录")
                 },
                 modifier = Modifier.clickable(enabled = progressCount > 0) {
                     showClearProgressDialog = true
                 },
-            )
+            ) {
+                Text("清除续播记录")
+            }
         }
     }
 
@@ -195,14 +206,14 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    item.onSelect(option.value)
+                                    option.onSelect()
                                     dialogItem = null
                                 }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                         ) {
                             RadioButton(
-                                selected = option.value == item.selectedValue,
+                                selected = option.selected,
                                 onClick = null,
                             )
                             Text(option.label, modifier = Modifier.padding(start = 8.dp))

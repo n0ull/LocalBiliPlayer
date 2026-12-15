@@ -145,8 +145,8 @@ fun PlayerScreen(
     settings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    parts: List<VideoItem> = listOf(video),
-    onSelectPart: (VideoItem) -> Unit = {},
+    parts: List<VideoItem>,
+    onSelectPart: (VideoItem) -> Unit,
     onMissingVideoRemoved: (VideoItem) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -211,7 +211,8 @@ private fun PlayerScreenBody(
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
     val isLandscapeConfig = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val orderedParts = remember(parts, video) { parts.ifEmpty { listOf(video) } }
-    val hasMultipleParts = orderedParts.size > 1 || orderedParts.any { it.aid != video.aid || it.cid != video.cid }
+    val hasOtherPart = orderedParts.any { it.aid != video.aid || it.cid != video.cid }
+    val hasMultipleParts = orderedParts.size > 1 || hasOtherPart
 
     val state = remember(video, settings) {
         PlayerState(

@@ -33,10 +33,7 @@ private sealed interface Screen {
     data object Settings : Screen
     data object SubtitleStyle : Screen
     data object Verify : Screen
-    data class Player(
-        val video: VideoItem,
-        val parts: kotlin.collections.List<VideoItem> = listOf(video),
-    ) : Screen
+    data class Player(val video: VideoItem) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -111,10 +108,9 @@ private fun AppNav(
             autoResume = playerSettings.autoResume,
             missingVideoAction = playerSettings.missingVideoAction,
             onOpenSettings = { onScreenChange(Screen.Settings) },
-            onOpenVideo = { video, parts -> onScreenChange(Screen.Player(video, parts)) },
+            onOpenVideo = { video -> onScreenChange(Screen.Player(video)) },
         )
         Screen.Settings -> SettingsScreen(
-            repository = repository,
             playerSettings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
@@ -134,20 +130,9 @@ private fun AppNav(
             settings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
-            parts = current.parts,
-            onSelectPart = { target -> onScreenChange(Screen.Player(target, current.parts)) },
-            onMissingVideoRemoved = { missing ->
-                listState.removeVideo(missing)
-                val remainingParts = removeMatchingVideos(
-                    items = current.parts,
-                    aidOf = VideoItem::aid,
-                    cidOf = VideoItem::cid,
-                    targets = setOf(missing.aid to missing.cid),
-                )
-                if (remainingParts != current.parts) {
-                    onScreenChange(current.copy(parts = remainingParts))
-                }
-            },
+            parts = listState.partsFor(current.video.aid),
+            onSelectPart = { target -> onScreenChange(Screen.Player(target)) },
+            onMissingVideoRemoved = listState::removeVideo,
             onBack = { onScreenChange(Screen.List) },
         )
     }

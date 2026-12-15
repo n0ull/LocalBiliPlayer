@@ -184,6 +184,9 @@ internal class ListState(
         }
     }
 
+    fun partsFor(aid: String): List<VideoItem> =
+        groups.firstOrNull { it.aid == aid }?.parts.orEmpty()
+
     fun removeVideo(video: VideoItem) {
         scope.launch { removeVideosNow(listOf(video)) }
     }
@@ -252,25 +255,24 @@ internal suspend fun <T> resolveVideoOpen(
     checkPlayability: suspend (T) -> CachePlayability,
     onRemoveMissing: suspend (List<T>) -> Unit,
 ): VideoOpenCheckResult {
-    if (checkPlayability(clickedVideo) != CachePlayability.FileUnavailable) {
-        return VideoOpenCheckResult.Open
-    }
+    val isMissing = checkPlayability(clickedVideo) == CachePlayability.FileUnavailable
+    if (!isMissing) return VideoOpenCheckResult.Open
+
+    val isMultiPartGroupClick = fromGroupRow && groupParts.size > 1
     if (!missingVideoAction.shouldRemoveFromList) {
         return VideoOpenCheckResult.Missing(
             removedFromCache = false,
             removedCount = 0,
-            groupStillHasParts = fromGroupRow && groupParts.size > 1,
+            groupStillHasParts = isMultiPartGroupClick,
         )
     }
-    val missingParts = if (fromGroupRow && groupParts.size > 1) {
+    val missingParts = if (isMultiPartGroupClick) {
         coroutineScope {
             groupParts.map { part ->
                 async {
-                    if (part == clickedVideo || checkPlayability(part) == CachePlayability.FileUnavailable) {
-                        part
-                    } else {
-                        null
-                    }
+                    val partMissing = part == clickedVideo ||
+                        checkPlayability(part) == CachePlayability.FileUnavailable
+                    if (partMissing) part else null
                 }
             }.awaitAll().filterNotNull()
         }

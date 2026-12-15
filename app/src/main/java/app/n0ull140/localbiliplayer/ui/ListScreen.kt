@@ -101,7 +101,7 @@ internal fun ListScreen(
     autoResume: Boolean,
     missingVideoAction: MissingVideoAction,
     onOpenSettings: () -> Unit,
-    onOpenVideo: (VideoItem, List<VideoItem>) -> Unit,
+    onOpenVideo: (VideoItem) -> Unit,
 ) {
     LaunchedEffect(state) { state.showSavedDirectory() }
 
@@ -144,7 +144,7 @@ internal fun ListScreen(
                 checkingVideo = false
             }
             when (result) {
-                VideoOpenCheckResult.Open -> onOpenVideo(video, parts)
+                VideoOpenCheckResult.Open -> onOpenVideo(video)
                 is VideoOpenCheckResult.Missing -> {
                     val message = when {
                         !result.removedFromCache -> resources.getString(R.string.library_video_deleted_kept)
