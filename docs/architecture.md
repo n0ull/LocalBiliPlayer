@@ -57,6 +57,16 @@ download/<aid>/c_<cid>/
 
 - Android 13 起系统封堵了 `Android/data` 子目录的 SAF 授权，当前版本没有 Shizuku 兜底，只能把缓存手动复制到公共目录后再授权。
 - AV1 直接交系统解码器，部分设备会走软解；DRM 内容只在播放前拦截提示，不解密。
+- 前台与后台共用单一 `PlaybackService`（换取切换「后台播放」无闪烁、无双引擎分叉），因此关闭「后台播放」时系统通知区仍可能保留媒体卡片，切后台暂停后若在卡片上手动点播放会在后台继续出声；MIUI 省电策略/自启动限制属于系统级约束，极端内存压力下仍可能被系统回收。
+
+**架构债与顺带发现（按需随新功能演进，不提前重构）**
+
+- **`MediaController` 切视频重连成本**：`PlayerController.play()` 当前每次切视频都先停止释放再重连 `PlaybackService`。单视频与手动切分 P 场景状态干净，但后续做播放列表与自动连播（`#3`）时需改为复用连接直接切换 `MediaItem`，避免切集导致通知栏闪断与短暂停顿。
+- **缓存快照协调偏浅（`#9`）**：`ScanResultStore` 目前由 `MainActivity` 构造并由 `ListState` 协调 `sourceUri` 校验、快照落盘与 `IOException` 容错；后续做合集/缓存扩展（`#4`）时，适合收进 `CacheRepository` 背后，使 UI 只面对单一缓存入口。
+- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；后续叠加连播、时间轴章节或手势时，可将播放会话级协调收拢为窄接口深模块。
+- **顺带发现（现状可接受）**：
+  - `PlaybackService` 默认启用了 `setHandleAudioBecomingNoisy(true)`（拔出耳机自动暂停），与耳机线控（`#2`）相邻但属标准媒体行为，保持现状。
+  - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`repeatOne` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
 
 **以后再做（当前未实现）**
 
