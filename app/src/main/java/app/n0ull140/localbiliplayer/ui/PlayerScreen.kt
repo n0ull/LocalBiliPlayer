@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -223,7 +224,8 @@ private fun PlayerScreenBody(
     }
     var activeSubtitleLines by remember(video) { mutableStateOf<List<String>>(emptyList()) }
     var backgroundPlayback by remember(settings) { mutableStateOf(settings.backgroundPlayback) }
-    var pausedByBackground by remember(video) { mutableStateOf(false) }
+    val currentSaveProgress by rememberUpdatedState(saveProgress)
+    val currentBackgroundPlayback by rememberUpdatedState(backgroundPlayback)
 
     LaunchedEffect(state.orientation, state.showSystemBars) {
         onWindowStateChanged(state.orientation, state.showSystemBars)
@@ -259,21 +261,14 @@ private fun PlayerScreenBody(
             controller.release()
         }
     }
-    DisposableEffect(lifecycleOwner, controller, saveProgress, backgroundPlayback) {
+    DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    saveProgress(controller.currentPosition())
-                    if (!backgroundPlayback) {
-                        pausedByBackground = controller.pauseForBackground()
-                    }
+                    currentSaveProgress(controller.currentPosition())
+                    controller.onEnterBackground(allowBackgroundPlayback = currentBackgroundPlayback)
                 }
-                Lifecycle.Event.ON_START -> {
-                    if (pausedByBackground) {
-                        pausedByBackground = false
-                        controller.resumeFromBackground()
-                    }
-                }
+                Lifecycle.Event.ON_START -> controller.onEnterForeground()
                 else -> Unit
             }
         }
@@ -541,7 +536,6 @@ private fun PlayerScreenBody(
                             val next = !backgroundPlayback
                             backgroundPlayback = next
                             settings.backgroundPlayback = next
-                            if (next) pausedByBackground = false
                             state.dismissPanel()
                         },
                         isPlaying = isPlaying,

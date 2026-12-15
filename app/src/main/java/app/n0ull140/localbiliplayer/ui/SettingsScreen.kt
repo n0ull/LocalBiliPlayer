@@ -170,7 +170,7 @@ fun SettingsScreen(
                 Text("字幕样式")
             }
             ListItem(
-                supportingContent = { Text("切到后台或锁屏时继续播放音频并显示媒体通知") },
+                supportingContent = { Text("切到后台或锁屏时继续播放音频并显示媒体通知（播放页切换会同步记住）") },
                 trailingContent = { Switch(checked = backgroundPlayback, onCheckedChange = null) },
                 modifier = Modifier.toggleable(
                     value = backgroundPlayback,

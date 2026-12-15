@@ -94,6 +94,8 @@ class PlayerController internal constructor(
     private val _audioTracks = MutableStateFlow(AudioTracksState())
     val audioTracks: StateFlow<AudioTracksState> = _audioTracks.asStateFlow()
 
+    private var pausedByBackground = false
+
     private val playerListener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             _playbackSpeed.value = playbackParameters.speed
@@ -105,8 +107,16 @@ class PlayerController internal constructor(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
-            if (!isPlaying) {
+            if (isPlaying) {
+                pausedByBackground = false
+            } else {
                 currentPosition()?.let(onProgressCheckpoint)
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                pausedByBackground = false
             }
         }
 
@@ -151,7 +161,7 @@ class PlayerController internal constructor(
             createPlayer(video, startPositionMs.coerceAtLeast(0L))
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             _hasPlayerError.value = true
             return
         }
@@ -176,20 +186,30 @@ class PlayerController internal constructor(
         _positionDiscontinuityTick.value++
     }
 
-    /** 切到后台时暂停当前活跃播放；仅在调用前处于播放/待播且未结束未报错时返回 true。 */
-    fun pauseForBackground(): Boolean {
-        val current = _player.value ?: return false
-        val wasActive = current.playWhenReady &&
+    /** 切到后台时按开关决定是否暂停；仅对本次自动暂停的活跃播放记住恢复标记。 */
+    fun onEnterBackground(allowBackgroundPlayback: Boolean) {
+        if (allowBackgroundPlayback) {
+            pausedByBackground = false
+            return
+        }
+        val current = _player.value
+        val wasActive = current != null &&
+            current.playWhenReady &&
             current.playbackState != Player.STATE_IDLE &&
             current.playbackState != Player.STATE_ENDED &&
             current.playerError == null
-        if (!wasActive) return false
+        if (!wasActive) {
+            pausedByBackground = false
+            return
+        }
+        pausedByBackground = true
         current.playWhenReady = false
-        return true
     }
 
     /** 切回前台时恢复此前因切后台自动暂停的播放。 */
-    fun resumeFromBackground() {
+    fun onEnterForeground() {
+        if (!pausedByBackground) return
+        pausedByBackground = false
         val current = _player.value ?: return
         val canResume = current.playbackState != Player.STATE_IDLE &&
             current.playbackState != Player.STATE_ENDED &&
@@ -280,6 +300,7 @@ class PlayerController internal constructor(
     }
 
     fun release() {
+        pausedByBackground = false
         val current = _player.value ?: return
         _player.value = null
         _isPlaying.value = false
@@ -366,7 +387,7 @@ private suspend fun connectMediaController(context: Context): MediaController {
                     }
                 } catch (error: CancellationException) {
                     continuation.cancel(error)
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
                     if (continuation.isActive) {
                         continuation.resumeWithException(error)
                     }
