@@ -28,6 +28,11 @@ import java.io.IOException
 
 internal enum class LibraryStatus { NEEDS_DIRECTORY, LOADING_RESULTS, NEEDS_SCAN, SCANNING, READY, SCAN_FAILED }
 
+internal data class RefreshCompletedNotice(
+    val id: Int,
+    val videoCount: Int,
+)
+
 internal sealed interface VideoOpenCheckResult {
     data object Open : VideoOpenCheckResult
 
@@ -43,11 +48,29 @@ internal data class VideoListItem(val video: VideoItem) {
     val durationText = if (video.durationMs > 0) formatDuration(video.durationMs) else null
 }
 
-internal class ListState(
-    private val repository: CacheRepository,
-    private val store: ScanResultStore,
+internal class ListState internal constructor(
+    private val savedTreeUri: () -> Uri?,
+    private val hasReadAccess: (Uri) -> Boolean,
+    private val loadSavedVideos: (Uri) -> List<VideoItem>?,
+    private val saveVideos: (Uri, List<VideoItem>) -> Unit,
+    private val scanDirectory: suspend (Uri) -> ScanResult,
+    private val checkPlayability: suspend (VideoItem) -> CachePlayability,
     private val scope: CoroutineScope,
 ) {
+    constructor(
+        repository: CacheRepository,
+        store: ScanResultStore,
+        scope: CoroutineScope,
+    ) : this(
+        savedTreeUri = repository::savedTreeUri,
+        hasReadAccess = repository::hasReadAccess,
+        loadSavedVideos = store::load,
+        saveVideos = store::save,
+        scanDirectory = repository::scan,
+        checkPlayability = repository::checkPlayability,
+        scope = scope,
+    )
+
     val scrollState = LazyListState()
     var items by mutableStateOf<List<VideoListItem>>(emptyList())
         private set
@@ -67,12 +90,15 @@ internal class ListState(
     var expandedSearchAids by mutableStateOf<Set<String>>(emptySet())
         private set
     var status by mutableStateOf(
-        if (repository.savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
+        if (savedTreeUri() == null) LibraryStatus.NEEDS_DIRECTORY else LibraryStatus.LOADING_RESULTS,
     )
+        private set
+    var refreshCompletedNotice by mutableStateOf<RefreshCompletedNotice?>(null)
         private set
 
     private var directory: Uri? = null
     private var directoryJob: Job? = null
+    private var nextRefreshNoticeId = 0
     private val resultLock = Mutex()
 
     fun toggleGroupExpanded(aid: String, isPartTitleMatch: Boolean) {
@@ -114,7 +140,7 @@ internal class ListState(
     }
 
     fun showSavedDirectory() {
-        val savedDirectory = repository.savedTreeUri()
+        val savedDirectory = savedTreeUri()
         val directoryChanged = savedDirectory != directory
         val canCheckPermission = savedDirectory != null && status == LibraryStatus.NEEDS_DIRECTORY
         if (!directoryChanged && !canCheckPermission) return
@@ -128,6 +154,7 @@ internal class ListState(
             filter = LibraryFilter.ALL
             sort = LibrarySort.NEWEST_FIRST
             titleSearch = null
+            refreshCompletedNotice = null
             scrollState.requestScrollToItem(0)
         }
         if (savedDirectory == null) {
@@ -138,13 +165,13 @@ internal class ListState(
         status = LibraryStatus.LOADING_RESULTS
         directoryJob = scope.launch {
             resultLock.withLock {
-                val hasAccess = withContext(Dispatchers.IO) { repository.hasReadAccess(savedDirectory) }
+                val hasAccess = withContext(Dispatchers.IO) { hasReadAccess(savedDirectory) }
                 if (!hasAccess) {
                     status = LibraryStatus.NEEDS_DIRECTORY
                     return@withLock
                 }
 
-                val savedItems = withContext(Dispatchers.IO) { store.load(savedDirectory)?.map(::VideoListItem) }
+                val savedItems = withContext(Dispatchers.IO) { loadSavedVideos(savedDirectory)?.map(::VideoListItem) }
                 items = savedItems.orEmpty()
                 status = if (savedItems == null) LibraryStatus.NEEDS_SCAN else LibraryStatus.READY
             }
@@ -155,10 +182,11 @@ internal class ListState(
         val savedDirectory = directory ?: return
         if (directoryJob?.isActive == true) return
 
+        refreshCompletedNotice = null
         status = LibraryStatus.SCANNING
         directoryJob = scope.launch {
             resultLock.withLock {
-                when (val result = repository.scan(savedDirectory)) {
+                when (val result = scanDirectory(savedDirectory)) {
                     is ScanResult.Success -> {
                         val sorted = withContext(Dispatchers.Default) {
                             sortByNumber(result.videos, descending = true, VideoItem::timeCreateStamp)
@@ -167,12 +195,16 @@ internal class ListState(
                         items = sorted
                         withContext(Dispatchers.IO) {
                             try {
-                                store.save(savedDirectory, sorted.map { it.video })
+                                saveVideos(savedDirectory, sorted.map { it.video })
                             } catch (_: IOException) {
                                 // 保存失败时，本次扫描结果仍可用于浏览和播放。
                             }
                         }
                         status = LibraryStatus.READY
+                        refreshCompletedNotice = RefreshCompletedNotice(
+                            id = ++nextRefreshNoticeId,
+                            videoCount = groups.size,
+                        )
                     }
                     ScanResult.NoPermission -> {
                         items = emptyList()
@@ -182,6 +214,16 @@ internal class ListState(
                 }
             }
         }
+    }
+
+    fun consumeRefreshCompletedNotice(id: Int) {
+        if (refreshCompletedNotice?.id == id) {
+            refreshCompletedNotice = null
+        }
+    }
+
+    internal suspend fun awaitDirectoryJob() {
+        directoryJob?.join()
     }
 
     fun partsFor(aid: String): List<VideoItem> =
@@ -201,7 +243,7 @@ internal class ListState(
         groupParts = groupParts,
         fromGroupRow = fromGroupRow,
         missingVideoAction = missingVideoAction,
-        checkPlayability = repository::checkPlayability,
+        checkPlayability = checkPlayability,
         onRemoveMissing = ::removeVideosNow,
     )
 
@@ -228,7 +270,7 @@ internal class ListState(
             }
             withContext(Dispatchers.IO) {
                 try {
-                    store.save(savedDirectory, nextItems.map(VideoListItem::video))
+                    saveVideos(savedDirectory, nextItems.map(VideoListItem::video))
                 } catch (_: IOException) {
                     // 保存失败时，内存中的列表仍保持已移除状态。
                 }
