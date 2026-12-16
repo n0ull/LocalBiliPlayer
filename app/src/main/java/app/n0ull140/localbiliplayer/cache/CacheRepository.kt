@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.content.edit
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.model.VideoChapter
 import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.model.VideoItem
 import kotlinx.coroutines.CancellationException
@@ -48,21 +49,34 @@ sealed interface CollectionSyncResult {
     data class Failed(val message: String) : CollectionSyncResult
 }
 
+/** 联网查询并落盘视频官方章节的结果。 */
+sealed interface ChapterSyncResult {
+    data class Updated(val chapters: List<VideoChapter>) : ChapterSyncResult
+
+    data object NoChapters : ChapterSyncResult
+
+    data class Failed(val message: String) : ChapterSyncResult
+}
+
 /**
  * 缓存仓库：统一管理 SAF 授权状态、扫描快照（[ScanResultStore]）、合集清单（[CollectionStore]）、
- * 播放前可读性检查与字幕按需加载，让 UI 层只面对单一缓存入口。
+ * 章节缓存（[ChapterStore]）、播放前可读性检查与字幕按需加载，让 UI 层只面对单一缓存入口。
  */
 class CacheRepository internal constructor(
     private val context: Context,
     private val scanStore: ScanResultStore,
     private val collectionStore: CollectionStore,
     private val fetchCollection: (String) -> CollectionFetchResult,
+    private val chapterStore: ChapterStore = ChapterStore(context),
+    private val fetchChapters: (String, String) -> ChapterFetchResult = BiliChapterClient::fetchChapters,
 ) {
     constructor(context: Context) : this(
         context = context,
         scanStore = ScanResultStore(context),
         collectionStore = CollectionStore(context),
         fetchCollection = BiliCollectionClient::fetchCollectionByAid,
+        chapterStore = ChapterStore(context),
+        fetchChapters = BiliChapterClient::fetchChapters,
     )
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -111,6 +125,28 @@ class CacheRepository internal constructor(
 
     fun clearCollections(): List<VideoCollection> =
         collectionStore.clearAll()
+
+    suspend fun loadChapters(video: VideoItem): List<VideoChapter> = withContext(Dispatchers.IO) {
+        chapterStore.load(video.aid, video.cid)
+    }
+
+    suspend fun syncChaptersFor(video: VideoItem): ChapterSyncResult = withContext(Dispatchers.IO) {
+        when (val result = fetchChapters(video.aid, video.cid)) {
+            is ChapterFetchResult.Found -> {
+                val saved = chapterStore.save(video.aid, video.cid, result.chapters)
+                ChapterSyncResult.Updated(saved)
+            }
+            ChapterFetchResult.NoChapters -> {
+                chapterStore.remove(video.aid, video.cid)
+                ChapterSyncResult.NoChapters
+            }
+            is ChapterFetchResult.Failed -> ChapterSyncResult.Failed(result.message)
+        }
+    }
+
+    suspend fun clearChaptersFor(video: VideoItem) = withContext(Dispatchers.IO) {
+        chapterStore.remove(video.aid, video.cid)
+    }
 
     suspend fun scan(uri: Uri? = savedTreeUri()): ScanResult = withContext(Dispatchers.IO) {
         if (uri == null) return@withContext ScanResult.NoPermission

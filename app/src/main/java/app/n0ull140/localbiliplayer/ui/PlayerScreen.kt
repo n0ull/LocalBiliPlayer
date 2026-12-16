@@ -74,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,7 +124,10 @@ import androidx.media3.ui.PlayerView
 import app.n0ull140.localbiliplayer.R
 import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
+import app.n0ull140.localbiliplayer.cache.ChapterSyncResult
+import app.n0ull140.localbiliplayer.model.VideoChapter
 import app.n0ull140.localbiliplayer.model.VideoItem
+import app.n0ull140.localbiliplayer.model.activeChapterIndexAt
 import app.n0ull140.localbiliplayer.player.AudioTracksState
 import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.PlaybackMode
@@ -260,11 +264,14 @@ internal fun PlayerScreen(
     }
 
     var activeSubtitleLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeChapterIndex by remember { mutableIntStateOf(-1) }
+    var fetchingChapters by remember { mutableStateOf(false) }
     var backgroundPlayback by remember(settings) { mutableStateOf(settings.backgroundPlayback) }
     var pendingResumeHint by remember { mutableStateOf<PendingResumeHint?>(null) }
     var previousVideoKey by remember { mutableStateOf(videoMediaId(initialVideo)) }
     var previousAid by remember { mutableStateOf(initialVideo.aid) }
     val currentBackgroundPlayback by rememberUpdatedState(backgroundPlayback)
+    val currentActiveVideo by rememberUpdatedState(activeVideo)
 
     val selectQueueVideo: (VideoItem) -> Unit = { target ->
         if (!target.isSameVideo(activeVideo)) {
@@ -303,12 +310,14 @@ internal fun PlayerScreen(
             previousAid = activeVideo.aid
             state.onVideoChanged(nextOrientation)
             activeSubtitleLines = emptyList()
+            activeChapterIndex = -1
             val pending = pendingResumeHint
             if (pending != null && pending.mediaId == currentKey) {
                 state.showResumeHint(pending.positionMs)
                 pendingResumeHint = null
             }
         }
+        state.onChaptersLoaded(repository.loadChapters(activeVideo))
         if (activeVideo.subtitlesDirUri != null) {
             state.onSubtitlesLoaded(repository.loadSubtitles(activeVideo))
         }
@@ -374,6 +383,22 @@ internal fun PlayerScreen(
             val nextLines = activeSubtitleCuesAt(track.cues, controller.currentPositionMs())
             if (nextLines != activeSubtitleLines) {
                 activeSubtitleLines = nextLines
+            }
+        }
+    }
+    LaunchedEffect(controller, state.chapters, isPlaying, positionDiscontinuityTick) {
+        val chapters = state.chapters
+        if (chapters.isEmpty()) {
+            activeChapterIndex = -1
+            return@LaunchedEffect
+        }
+        activeChapterIndex = activeChapterIndexAt(chapters, controller.currentPositionMs())
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(CHAPTER_POLL_INTERVAL_MS.milliseconds)
+            val nextIndex = activeChapterIndexAt(chapters, controller.currentPositionMs())
+            if (nextIndex != activeChapterIndex) {
+                activeChapterIndex = nextIndex
             }
         }
     }
@@ -501,6 +526,7 @@ internal fun PlayerScreen(
                 isLandscape = state.isLandscape,
                 controlsVisible = state.controlsVisible,
                 showResumeHint = state.showResumeHint,
+                showChapterChip = state.showChapterChip,
             ).dp
             SubtitleOverlay(
                 lines = activeSubtitleLines,
@@ -583,32 +609,47 @@ internal fun PlayerScreen(
             )
         }
 
-        val resumePositionMs = state.resumeHintPositionMs
-        if (state.showResumeHint && resumePositionMs != null) {
-            ResumeHintBar(
-                positionMs = resumePositionMs,
-                insets = controlsInsets,
-                onRestart = {
-                    controller.restart()
-                    progressStore.clear(activeVideo, collectionId = activeGroup?.collection?.id)
-                    state.dismissResumeHint()
-                },
-                modifier = Modifier.align(Alignment.BottomStart),
-            )
+        val visibleResumePositionMs = state.resumeHintPositionMs.takeIf { state.showResumeHint }
+        if (visibleResumePositionMs != null || state.showChapterChip) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .windowInsetsPadding(controlsInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(start = 16.dp, end = 16.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (visibleResumePositionMs != null) {
+                    ResumeHintBar(
+                        positionMs = visibleResumePositionMs,
+                        onRestart = {
+                            controller.restart()
+                            progressStore.clear(activeVideo, collectionId = activeGroup?.collection?.id)
+                            state.dismissResumeHint()
+                        },
+                    )
+                }
+                if (state.showChapterChip) {
+                    CurrentChapterChip(
+                        chapters = state.chapters,
+                        activeIndex = activeChapterIndex,
+                        onClick = { state.openPanel(PlaybackPanel.Chapters) },
+                    )
+                }
+            }
         }
 
         val activePanel = state.panel
         if (activePanel != null) {
             key(activePanel) {
                 val isSeekPanel = activePanel == PlaybackPanel.Seek
-                val isPlaylistPanel = activePanel == PlaybackPanel.Playlist
+                val isLazyListPanel = activePanel == PlaybackPanel.Playlist || activePanel == PlaybackPanel.Chapters
                 PlaybackPanelSheet(
                     title = activePanel.title,
                     isLandscape = state.isLandscape,
                     insets = controlsInsets,
                     autoFocusClose = !isSeekPanel,
                     avoidIme = isSeekPanel,
-                    scrollable = !isPlaylistPanel,
+                    scrollable = !isLazyListPanel,
                     onDismiss = state::dismissPanel,
                 ) {
                     PlaybackPanelContent(
@@ -622,6 +663,7 @@ internal fun PlayerScreen(
                         hasManagedCollection = activeGroup?.managedCollectionId != null,
                         displayQueue = displayQueue,
                         currentQueueIndex = currentQueueIndex,
+                        activeChapterIndex = activeChapterIndex,
                         controller = controller,
                         settings = settings,
                         subtitleStyleState = subtitleStyleState,
@@ -655,6 +697,57 @@ internal fun PlayerScreen(
                                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                             }
                         },
+                        onFetchChaptersClick = {
+                            if (fetchingChapters) {
+                                Toast.makeText(context, "正在查询章节，请稍候", Toast.LENGTH_SHORT).show()
+                                return@PlaybackPanelContent
+                            }
+                            state.dismissPanel()
+                            fetchingChapters = true
+                            val targetVideo = activeVideo
+                            Toast.makeText(context, "正在查询视频章节…", Toast.LENGTH_SHORT).show()
+                            sessionScope.launch {
+                                try {
+                                    val result = repository.syncChaptersFor(targetVideo)
+                                    val message = when (result) {
+                                        is ChapterSyncResult.Updated -> {
+                                            if (currentActiveVideo.isSameVideo(targetVideo)) {
+                                                state.onChaptersLoaded(result.chapters)
+                                            }
+                                            "已拉取 ${result.chapters.size} 个章节"
+                                        }
+                                        ChapterSyncResult.NoChapters -> {
+                                            if (currentActiveVideo.isSameVideo(targetVideo)) {
+                                                state.onChaptersLoaded(emptyList())
+                                            }
+                                            "该视频没有官方章节"
+                                        }
+                                        is ChapterSyncResult.Failed -> result.message
+                                    }
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    fetchingChapters = false
+                                }
+                            }
+                        },
+                        onClearChaptersClick = {
+                            state.dismissPanel()
+                            val targetVideo = activeVideo
+                            sessionScope.launch {
+                                repository.clearChaptersFor(targetVideo)
+                                if (currentActiveVideo.isSameVideo(targetVideo)) {
+                                    state.onChaptersLoaded(emptyList())
+                                }
+                                Toast.makeText(context, "已清除本视频章节", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onSelectChapter = { index, chapter ->
+                            if (controller.seekTo(chapter.startMs)) {
+                                activeChapterIndex = index
+                                state.dismissResumeHint()
+                                state.dismissPanel()
+                            }
+                        },
                         isPlaying = isPlaying,
                         positionDiscontinuityTick = positionDiscontinuityTick,
                         onSelectVideo = selectQueueVideo,
@@ -684,6 +777,7 @@ private fun ColumnScope.PlaybackPanelContent(
     hasManagedCollection: Boolean,
     displayQueue: List<VideoItem>,
     currentQueueIndex: Int,
+    activeChapterIndex: Int,
     controller: PlayerController,
     settings: PlayerSettings,
     subtitleStyleState: SubtitleStyleState,
@@ -694,6 +788,9 @@ private fun ColumnScope.PlaybackPanelContent(
     backgroundPlayback: Boolean,
     onToggleBackgroundPlayback: () -> Unit,
     onIntegrateCollectionClick: () -> Unit,
+    onFetchChaptersClick: () -> Unit,
+    onClearChaptersClick: () -> Unit,
+    onSelectChapter: (Int, VideoChapter) -> Unit,
     isPlaying: Boolean,
     positionDiscontinuityTick: Int,
     onSelectVideo: (VideoItem) -> Unit,
@@ -701,6 +798,11 @@ private fun ColumnScope.PlaybackPanelContent(
     val effectivePlaybackMode = playbackMode.effectiveFor(hasMultipleParts)
     when (panel) {
         PlaybackPanel.More -> {
+            if (state.hasChapters) {
+                MenuRow("章节", trailing = "${state.chapters.size} 章") {
+                    state.openPanel(PlaybackPanel.Chapters)
+                }
+            }
             if (state.canSeek) {
                 MenuRow("跳转时间") {
                     state.openPanel(PlaybackPanel.Seek)
@@ -739,6 +841,16 @@ private fun ColumnScope.PlaybackPanelContent(
                 text = if (hasManagedCollection) "重新拉取合集" else "整合所属合集",
                 onClick = onIntegrateCollectionClick,
             )
+            MenuRow(
+                text = if (state.hasChapters) "重新拉取章节" else "拉取章节",
+                onClick = onFetchChaptersClick,
+            )
+            if (state.hasChapters) {
+                MenuRow(
+                    text = "清除章节",
+                    onClick = onClearChaptersClick,
+                )
+            }
         }
         PlaybackPanel.PlaybackMode -> {
             val availableModes = if (hasMultipleParts) {
@@ -849,6 +961,28 @@ private fun ColumnScope.PlaybackPanelContent(
                                 onSelectVideo(item)
                             }
                         },
+                    )
+                }
+            }
+        }
+        PlaybackPanel.Chapters -> {
+            val chapters = state.chapters
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = activeChapterIndex.coerceAtLeast(0),
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(
+                    count = chapters.size,
+                    key = { index -> "${chapters[index].startMs}_$index" },
+                ) { index ->
+                    val chapter = chapters[index]
+                    MenuChapterRow(
+                        chapter = chapter,
+                        selected = index == activeChapterIndex,
+                        onClick = { onSelectChapter(index, chapter) },
                     )
                 }
             }
@@ -1146,14 +1280,11 @@ private fun TopBar(
 @Composable
 private fun ResumeHintBar(
     positionMs: Long,
-    insets: WindowInsets,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
-            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(start = 16.dp, bottom = 112.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0xCC202020))
             .heightIn(min = 44.dp)
@@ -1178,6 +1309,59 @@ private fun ResumeHintBar(
         ) {
             Text("从头播放", style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun CurrentChapterChip(
+    chapters: List<VideoChapter>,
+    activeIndex: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeChapter = chapters.getOrNull(activeIndex)
+    val indexText = if (activeChapter != null) {
+        "${activeIndex + 1}/${chapters.size}"
+    } else {
+        "共 ${chapters.size} 章"
+    }
+    val titleText = activeChapter?.title ?: "查看章节"
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xCC202020))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 38.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(PLAYER_ACCENT),
+        )
+        Text(
+            text = indexText,
+            color = Color.White.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+        )
+        Text(
+            text = titleText,
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 260.dp),
+        )
+        Text(
+            text = "▸",
+            color = Color.White.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1439,6 +1623,51 @@ private fun MenuPartRow(
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MenuChapterRow(
+    chapter: VideoChapter,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val timeRange = if (chapter.endMs > chapter.startMs) {
+        "${formatTimestamp(chapter.startMs)} – ${formatTimestamp(chapter.endMs)}"
+    } else {
+        formatTimestamp(chapter.startMs)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = PLAYER_ACCENT,
+                unselectedColor = Color.White.copy(alpha = 0.65f),
+            ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chapter.title,
+                color = if (selected) PLAYER_ACCENT else Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = timeRange,
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
         }
     }
 }

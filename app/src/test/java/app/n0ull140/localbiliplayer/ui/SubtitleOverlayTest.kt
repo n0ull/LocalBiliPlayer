@@ -67,9 +67,26 @@ class SubtitleOverlayTest {
                     controlsVisible = true,
                     showResumeHint = true,
                 )
+                val withChapterChip = resolveSubtitleBottomPaddingDp(
+                    position = position,
+                    isLandscape = isLandscape,
+                    controlsVisible = true,
+                    showResumeHint = false,
+                    showChapterChip = true,
+                )
+                val withBoth = resolveSubtitleBottomPaddingDp(
+                    position = position,
+                    isLandscape = isLandscape,
+                    controlsVisible = true,
+                    showResumeHint = true,
+                    showChapterChip = true,
+                )
                 assertTrue(withControls >= base)
                 assertTrue(withResumeHint > withControls)
                 assertTrue(withResumeHint >= base)
+                assertTrue(withChapterChip > withControls)
+                assertTrue(withBoth > withResumeHint)
+                assertTrue(withBoth > withChapterChip)
             }
         }
 
