@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.n0ull140.localbiliplayer.model.SubtitleCue
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.model.VideoChapter
 import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
@@ -21,6 +22,7 @@ internal enum class PlaybackPanel(val title: String) {
     AudioTrack("音轨"),
     Parts("选集"),
     Playlist("播放列表"),
+    Chapters("章节"),
     Speed("倍速"),
     Seek("跳转时间"),
 }
@@ -62,6 +64,8 @@ internal class PlayerState(
         private set
     var subtitlesPreferredEnabled by mutableStateOf(initialSubtitlesEnabled)
         private set
+    var chapters by mutableStateOf<List<VideoChapter>>(emptyList())
+        private set
 
     private val hasPlaybackError: Boolean get() = blockReason != null || hasPlayerError
     val panelOpen: Boolean get() = panel != null
@@ -84,6 +88,8 @@ internal class PlayerState(
         get() = selectedSubtitleId?.let { id -> subtitles.firstOrNull { it.id == id } }
     val subtitleSummary: String get() = activeSubtitleTrack?.label ?: "关闭"
     val showSubtitles: Boolean get() = activeSubtitleTrack != null && !hasPlaybackError
+    val hasChapters: Boolean get() = chapters.isNotEmpty()
+    val showChapterChip: Boolean get() = showSideControls && hasChapters
     val canSeek: Boolean get() = isPlayerReady && !hasPlaybackError && !locked
 
     fun onConfigurationChanged(landscape: Boolean) {
@@ -135,10 +141,21 @@ internal class PlayerState(
         selectedSubtitleId = if (subtitlesPreferredEnabled) tracks.firstOrNull()?.id else null
     }
 
+    fun onChaptersLoaded(items: List<VideoChapter>) {
+        chapters = items
+        if (items.isEmpty() && panel == PlaybackPanel.Chapters) {
+            panel = null
+        }
+    }
+
     /** 同一播放会话内切换到另一条视频时重置单集态，跨 aid 时按新视频默认方向更新。 */
     fun onVideoChanged(newOrientation: ScreenOrientation?) {
         subtitles = emptyList()
         selectedSubtitleId = null
+        chapters = emptyList()
+        if (panel == PlaybackPanel.Chapters) {
+            panel = null
+        }
         blockReason = null
         resumeHintPositionMs = null
         if (newOrientation != null && orientation != newOrientation) {
@@ -165,6 +182,7 @@ internal class PlayerState(
     fun openPanel(target: PlaybackPanel) {
         if (locked) return
         if (target == PlaybackPanel.Seek && !canSeek) return
+        if (target == PlaybackPanel.Chapters && !hasChapters) return
         panel = target
         controlsVisible = false
     }
@@ -263,6 +281,7 @@ internal const val CONTROLS_TIMEOUT_MS = 3500
 internal const val RESUME_HINT_DURATION_MS = 4_500L
 internal const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
 internal const val SUBTITLE_POLL_INTERVAL_MS = 100L
+internal const val CHAPTER_POLL_INTERVAL_MS = 500L
 internal const val ONE_HOUR_MS = 3_600_000L
 
 internal sealed interface SeekTimeResult {

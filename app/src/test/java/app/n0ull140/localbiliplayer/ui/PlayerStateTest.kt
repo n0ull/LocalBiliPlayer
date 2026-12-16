@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.model.SubtitleCue
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.model.VideoChapter
 import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
@@ -683,5 +684,55 @@ class PlayerStateTest {
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
             resolveRequestedOrientation(ScreenOrientation.Landscape, LandscapeSide.Reverse),
         )
+    }
+
+    @Test
+    fun chapterChipAndPanelFollowControlVisibilityAndResetOnVideoChangeOrClear() {
+        val chapters = listOf(
+            VideoChapter(0L, 60_000L, "开篇"),
+            VideoChapter(60_000L, 180_000L, "正文"),
+        )
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+
+        // 无章节时不显示胶囊且不允许打开章节面板
+        assertFalse(state.hasChapters)
+        assertFalse(state.showChapterChip)
+        state.openPanel(PlaybackPanel.Chapters)
+        assertNull(state.panel)
+
+        // 加载章节后随控制栏显隐与锁定状态同步
+        state.onChaptersLoaded(chapters)
+        assertTrue(state.hasChapters)
+        assertTrue(state.showChapterChip)
+        state.onControlsVisibilityChanged(false)
+        assertFalse(state.showChapterChip)
+        state.onControlsVisibilityChanged(true)
+        assertTrue(state.showChapterChip)
+
+        // 打开章节面板时隐藏胶囊，返回关闭后恢复
+        state.openPanel(PlaybackPanel.Chapters)
+        assertEquals(PlaybackPanel.Chapters, state.panel)
+        assertFalse(state.showChapterChip)
+        assertTrue(state.handleBack())
+        assertNull(state.panel)
+        assertTrue(state.showChapterChip)
+
+        // 清除章节会自动关闭已打开的章节面板
+        state.openPanel(PlaybackPanel.Chapters)
+        state.onChaptersLoaded(emptyList())
+        assertFalse(state.hasChapters)
+        assertNull(state.panel)
+
+        // 切换视频时重置章节列表并关闭章节面板
+        state.onChaptersLoaded(chapters)
+        state.openPanel(PlaybackPanel.Chapters)
+        state.onVideoChanged(newOrientation = null)
+        assertFalse(state.hasChapters)
+        assertNull(state.panel)
     }
 }
