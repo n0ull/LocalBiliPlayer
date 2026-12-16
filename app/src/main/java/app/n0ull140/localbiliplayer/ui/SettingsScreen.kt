@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
 import app.n0ull140.localbiliplayer.model.VideoCollection
 import app.n0ull140.localbiliplayer.player.HeadsetButtonAction
+import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.MissingVideoAction
 import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
@@ -115,6 +116,15 @@ fun SettingsScreen(
                     playerSettings.landscapeDefault = orientation
                 }
             },
+        ),
+        SettingItem(
+            title = "横屏朝向",
+            options = LandscapeSide.entries.map { side ->
+                Choice(side.label, selected = side == playerSettings.landscapeSide) {
+                    playerSettings.landscapeSide = side
+                }
+            },
+            hint = "播放页换边会同步记住",
         ),
         SettingItem(
             title = "默认播放模式",

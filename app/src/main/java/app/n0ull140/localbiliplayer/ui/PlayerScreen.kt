@@ -125,6 +125,7 @@ import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.cache.CacheRepository
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.AudioTracksState
+import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.PlaybackMode
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
 import app.n0ull140.localbiliplayer.player.PlaybackScope
@@ -240,9 +241,10 @@ internal fun PlayerScreen(
             initialResizeMode = settings.resizeMode,
             initialLandscape = isLandscapeConfig,
             initialSubtitlesEnabled = settings.subtitlesEnabled,
+            initialLandscapeSide = settings.landscapeSide,
         )
     }
-    PlaybackWindow(state.orientation, state.showSystemBars)
+    PlaybackWindow(state.orientation, state.landscapeSide, state.showSystemBars)
 
     val activity = LocalActivity.current
     DisposableEffect(activity, platformSessionToken) {
@@ -720,6 +722,11 @@ private fun ColumnScope.PlaybackPanelContent(
                 }
             }
             MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
+            if (state.canFlipLandscapeSide) {
+                MenuRow("横屏换边", trailing = state.landscapeSide.shortLabel) {
+                    settings.landscapeSide = state.flipLandscapeSide()
+                }
+            }
             MenuRow("播放模式", trailing = effectivePlaybackMode.displayLabel(isCollectionGroup)) {
                 state.openPanel(PlaybackPanel.PlaybackMode)
             }
@@ -1487,7 +1494,11 @@ private fun MenuQueueRow(
 }
 
 @Composable
-private fun PlaybackWindow(orientation: ScreenOrientation, showBars: Boolean) {
+private fun PlaybackWindow(
+    orientation: ScreenOrientation,
+    landscapeSide: LandscapeSide,
+    showBars: Boolean,
+) {
     val activity = LocalActivity.current ?: return
     val view = LocalView.current
     val insets = remember(activity, view) { WindowCompat.getInsetsController(activity.window, view) }
@@ -1504,14 +1515,22 @@ private fun PlaybackWindow(orientation: ScreenOrientation, showBars: Boolean) {
         }
     }
 
-    LaunchedEffect(activity, orientation) {
-        activity.requestedOrientation = when (orientation) {
-            ScreenOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            ScreenOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        }
+    LaunchedEffect(activity, orientation, landscapeSide) {
+        activity.requestedOrientation = resolveRequestedOrientation(orientation, landscapeSide)
     }
     LaunchedEffect(insets, showBars) {
         if (showBars) insets.show(bars) else insets.hide(bars)
+    }
+}
+
+internal fun resolveRequestedOrientation(
+    orientation: ScreenOrientation,
+    landscapeSide: LandscapeSide,
+): Int = when (orientation) {
+    ScreenOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    ScreenOrientation.Landscape -> when (landscapeSide) {
+        LandscapeSide.Standard -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        LandscapeSide.Reverse -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
     }
 }
 

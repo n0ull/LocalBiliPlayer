@@ -38,6 +38,10 @@ class PlayerSettingsTest {
         assertEquals(ResizeMode.Fit, parseSettingEnum("invalid", ResizeMode.Fit))
         assertEquals(ScreenOrientation.Landscape, parseSettingEnum("Landscape", ScreenOrientation.Portrait))
         assertEquals(ScreenOrientation.Portrait, parseSettingEnum("invalid", ScreenOrientation.Portrait))
+        assertEquals(LandscapeSide.Reverse, parseSettingEnum("Reverse", LandscapeSide.Standard))
+        assertEquals(LandscapeSide.Standard, parseSettingEnum("invalid", LandscapeSide.Standard))
+        assertEquals(LandscapeSide.Reverse, LandscapeSide.Standard.opposite)
+        assertEquals(LandscapeSide.Standard, LandscapeSide.Reverse.opposite)
     }
 
     @Test
