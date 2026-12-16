@@ -526,7 +526,6 @@ internal fun PlayerScreen(
                 isLandscape = state.isLandscape,
                 controlsVisible = state.controlsVisible,
                 showResumeHint = state.showResumeHint,
-                showChapterChip = state.showChapterChip,
             ).dp
             SubtitleOverlay(
                 lines = activeSubtitleLines,
@@ -555,20 +554,36 @@ internal fun PlayerScreen(
                 hasPlaylist -> "列表"
                 else -> null
             }
-            TopBar(
-                title = activeVideo.title,
-                partLabel = topBarPartLabel,
-                actionLabel = topBarActionLabel,
-                insets = controlsInsets,
-                isLandscape = state.isLandscape,
-                onAction = {
-                    val targetPanel = if (hasMultipleParts) PlaybackPanel.Parts else PlaybackPanel.Playlist
-                    state.openPanel(targetPanel)
-                },
-                onBack = exitPlayer,
-                onMenu = { state.openPanel(PlaybackPanel.More) },
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth(),
+            ) {
+                TopBar(
+                    title = activeVideo.title,
+                    partLabel = topBarPartLabel,
+                    actionLabel = topBarActionLabel,
+                    insets = controlsInsets,
+                    isLandscape = state.isLandscape,
+                    compactBottom = state.showChapterChip,
+                    onAction = {
+                        val targetPanel = if (hasMultipleParts) PlaybackPanel.Parts else PlaybackPanel.Playlist
+                        state.openPanel(targetPanel)
+                    },
+                    onBack = exitPlayer,
+                    onMenu = { state.openPanel(PlaybackPanel.More) },
+                )
+                if (state.showChapterChip) {
+                    CurrentChapterChip(
+                        chapters = state.chapters,
+                        activeIndex = activeChapterIndex,
+                        onClick = { state.openPanel(PlaybackPanel.Chapters) },
+                        modifier = Modifier
+                            .windowInsetsPadding(controlsInsets.only(WindowInsetsSides.Horizontal))
+                            .padding(start = if (state.isLandscape) 20.dp else 16.dp, end = 16.dp),
+                    )
+                }
+            }
         }
 
         if (state.showSideControls) {
@@ -610,32 +625,17 @@ internal fun PlayerScreen(
         }
 
         val visibleResumePositionMs = state.resumeHintPositionMs.takeIf { state.showResumeHint }
-        if (visibleResumePositionMs != null || state.showChapterChip) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .windowInsetsPadding(controlsInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(start = 16.dp, end = 16.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (visibleResumePositionMs != null) {
-                    ResumeHintBar(
-                        positionMs = visibleResumePositionMs,
-                        onRestart = {
-                            controller.restart()
-                            progressStore.clear(activeVideo, collectionId = activeGroup?.collection?.id)
-                            state.dismissResumeHint()
-                        },
-                    )
-                }
-                if (state.showChapterChip) {
-                    CurrentChapterChip(
-                        chapters = state.chapters,
-                        activeIndex = activeChapterIndex,
-                        onClick = { state.openPanel(PlaybackPanel.Chapters) },
-                    )
-                }
-            }
+        if (visibleResumePositionMs != null) {
+            ResumeHintBar(
+                positionMs = visibleResumePositionMs,
+                insets = controlsInsets,
+                onRestart = {
+                    controller.restart()
+                    progressStore.clear(activeVideo, collectionId = activeGroup?.collection?.id)
+                    state.dismissResumeHint()
+                },
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
         }
 
         val activePanel = state.panel
@@ -1221,6 +1221,7 @@ private fun TopBar(
     actionLabel: String?,
     insets: WindowInsets,
     isLandscape: Boolean,
+    compactBottom: Boolean,
     onAction: () -> Unit,
     onBack: () -> Unit,
     onMenu: () -> Unit,
@@ -1238,7 +1239,7 @@ private fun TopBar(
             )
             .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = if (isLandscape) 12.dp else 4.dp)
-            .padding(top = 4.dp, bottom = 24.dp),
+            .padding(top = 4.dp, bottom = if (compactBottom) 8.dp else 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
@@ -1280,11 +1281,14 @@ private fun TopBar(
 @Composable
 private fun ResumeHintBar(
     positionMs: Long,
+    insets: WindowInsets,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
+            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, bottom = 112.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0xCC202020))
             .heightIn(min = 44.dp)

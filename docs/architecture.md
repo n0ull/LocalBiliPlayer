@@ -22,7 +22,7 @@ ui (Compose 页面与状态)
 1. **授权、扫描与按需合集归组**：在设置的验证页里通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标并发扫完目录、解析 `entry.json`，结果由 `CacheRepository` 交给 `ScanResultStore`（私有 `scan_result.json`）持久化。因为 SAF 遍历几百个目录要十多秒，所以首页启动直接读快照秒开，重新扫描交给用户手动触发，扫描完成后在首页以 Snackbar 提示更新结果。合集归组不自动批量联网：用户长按首页卡片或在播放页更多菜单触发「整合所属合集」时，`CacheRepository.integrateCollectionFor` 通过 `BiliCollectionClient` 单次请求 B 站公开视频详情接口解析 `ugc_season` 有序列表，由 `CollectionStore` 写入独立文件 `collections.json`（与 `scan_result.json` 分离，刷新缓存时自动按合集离线归组且不丢记录）；本地命中不少于 `MIN_COLLECTION_LOCAL_HITS`（2 条不同 `aid`）时在首页与播放页按合集顺序单层展平展示（嵌套多 P 标注 `E·P` 徽标），不足 2 条时退回普通卡片并保留合集记录，待后续下载更多同合集视频后自动归组。设置页「合集记录」支持查看、逐个解散或全部清除。
 2. **播放前再查可用性与 DRM**：扫描阶段故意不读 `index.json`，列表条目默认先视作可播，省掉几百次额外文件读取。真正点开视频前，先由 `CacheRepository.checkPlayability` 检查 `video.m4s`、`audio.m4s` 与 `index.json`，确认文件仍在且没有 DRM 保护；若原视频已被外部删除，留在列表页提示用户，并按设置项 `PlayerSettings.missingVideoAction`（默认从列表与 `scan_result.json` 移除，也可改为保留）处理，播放页内切换分 P / 合集条目时同样按该设置兜底。
 3. **合并音视频流、播放队列、后台播放与耳机线控**：`PlaybackService` 通过 `BiliMediaSourceFactory` 用两个 `ProgressiveMediaSource` 分别包住 `video.m4s` 和 `audio.m4s`，交给 `MergingMediaSource` 合成一条时间线在 `ExoPlayer` 中播放，外层由 `StopAtEndAwarePlayer` 包装以支持「播完暂停」模式停在片尾后按播放键重播本集、忽略快进防越界、按下一集直接切集播放，并启用 `mediaPlayback` 前台服务、音频焦点、拔耳机自动暂停（`setHandleAudioBecomingNoisy`）与本地唤醒锁（`WAKE_MODE_LOCAL`）。进入播放页时，`ListState.buildPlaybackQueueSnapshot` 将首页当前筛选、排序、搜索结果展平为本次会话队列快照，交给 `PlayerController` 复用同一条 `MediaController` 连接管理；`PlaybackMode`（播完暂停 / 单集循环 / 分 P 或合集连播 / 分 P 或合集循环 / 列表连播 / 列表循环，由 `PlayerSettings.playbackMode` 持久化并与播放页同步）管播完后的自动行为与队列范围——普通单 P 视频不在播放模式中展示分 P 选项且默认保留完整列表快照，使「播完暂停」与「单集循环」下控制栏下一集、通知栏与耳机仍可随时切集；播放页内触发合集整合后会调用 `PlayerController.refreshGroupQueue` 无缝同步当前组队列。耳机线控统一在 `PlaybackService` 的 `onMediaButtonEvent` 入口处理：`HeadsetButtonHandler` 解析有线单键（`KEYCODE_HEADSETHOOK`）的单击播放/暂停、双击下一曲/快进、三击上一曲/快退，上下曲动作按全局设置 `PlayerSettings.headsetButtonAction` 统一映射为「切换上/下一集」或「快进 / 快退」，其余专用媒体键交由 Media3 零延迟分发；`PlayerScreen` 将 `PlaybackService` 发布的平台会话 Token 绑定到 `Activity.mediaController`，由 `MainActivity.dispatchKeyEvent` 把前台硬件媒体键转发到同一入口，保证锁屏、前台与后台行为一致。默认切到后台自动暂停并在切回前台时恢复；开启「后台播放」（`PlayerSettings.backgroundPlayback`，设置页与播放页更多菜单同步）后，切到后台或锁屏继续播放音频并保留媒体通知栏，避免被系统（如 MIUI）强杀。
-4. **后台按需读字幕与官方章节**：进入播放页后，由 `CacheRepository.loadSubtitles` 读取并解析本地 `subtitles/*.subtitle`，同时由 `CacheRepository.loadChapters` 读取本地独立缓存 `chapters.json`（不自动联网、不拖慢起播）。用户可在播放页更多菜单手动触发「拉取章节 / 重新拉取章节 / 清除章节」，通过 `BiliChapterClient` 单次请求 `/x/player/v2` 解析 `view_points`（仅保留 `type == 2` 官方章节并忽略无关字段），落盘至 `ChapterStore` 后离线复用；控制栏显示当前章节胶囊，点击可打开章节面板一键跳转。
+4. **后台按需读字幕与官方章节**：进入播放页后，由 `CacheRepository.loadSubtitles` 读取并解析本地 `subtitles/*.subtitle`，同时由 `CacheRepository.loadChapters` 读取本地独立缓存 `chapters.json`（不自动联网、不拖慢起播）。用户可在播放页更多菜单手动触发「拉取章节 / 重新拉取章节 / 清除章节」，通过 `BiliChapterClient` 单次请求 `/x/player/v2` 解析 `view_points`（仅保留 `type == 2` 官方章节并忽略无关字段），落盘至 `ChapterStore` 后离线复用；控制栏显示时在 `TopBar` 下方展示当前章节胶囊 `CurrentChapterChip`，点击可打开章节面板一键跳转。
 
 ## 为什么这样选
 
@@ -58,10 +58,11 @@ download/<aid>/c_<cid>/
 - Android 13 起系统封堵了 `Android/data` 子目录的 SAF 授权，当前版本没有 Shizuku 兜底，只能把缓存手动复制到公共目录后再授权。
 - AV1 直接交系统解码器，部分设备会走软解；DRM 内容只在播放前拦截提示，不解密。
 - 前台与后台共用单一 `PlaybackService`（换取切换「后台播放」无闪烁、无双引擎分叉），因此关闭「后台播放」时系统通知区仍可能保留媒体卡片，切后台暂停后若在卡片上手动点播放会在后台继续出声；MIUI 省电策略/自启动限制属于系统级约束，极端内存压力下仍可能被系统回收。
+- 开播前 4.5 秒显示 `ResumeHintBar` 续播提示期间，`resolveSubtitleBottomPaddingDp` 为避让续播条会将字幕抬高至 `164dp`（横屏下接近屏幕中线），待续播提示消失后回落。
 
 **架构债与顺带发现（按需随新功能演进，不提前重构）**
 
-- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；后续叠加时间轴章节或手势时，可将播放会话级协调收拢为窄接口深模块。
+- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；目前已叠加合集与时间轴章节，后续开发手势等新功能前应将播放会话级协调收拢为窄接口深模块。
 - **顺带发现（现状可接受）**：
   - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`playbackMode` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
 

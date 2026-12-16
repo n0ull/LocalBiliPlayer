@@ -46,11 +46,9 @@ internal fun resolveSubtitleBottomPaddingDp(
     isLandscape: Boolean,
     controlsVisible: Boolean,
     showResumeHint: Boolean,
-    showChapterChip: Boolean = false,
 ): Int {
     val avoidance = when {
-        showResumeHint && showChapterChip -> 208
-        showResumeHint || showChapterChip -> 164
+        showResumeHint -> 164
         controlsVisible -> 112
         else -> 0
     }
