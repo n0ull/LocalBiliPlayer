@@ -231,7 +231,7 @@ internal class ListState internal constructor(
                         status = LibraryStatus.READY
                         refreshCompletedNotice = RefreshCompletedNotice(
                             id = ++nextRefreshNoticeId,
-                            videoCount = groups.size,
+                            videoCount = sorted.map { it.video.aid }.distinct().size,
                         )
                     }
                     ScanResult.NoPermission -> {

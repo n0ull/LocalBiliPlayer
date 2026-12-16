@@ -38,6 +38,9 @@ class ListStateRefreshTest {
             saveVideos = { _, _ -> },
             scanDirectory = { nextScanResult },
             checkPlayability = { CachePlayability.Playable },
+            loadSavedCollections = {
+                listOf(VideoCollection("col_1", "合集", "作者", listOf("1", "2")))
+            },
             scope = this,
         )
 
@@ -47,13 +50,14 @@ class ListStateRefreshTest {
         assertEquals(LibraryStatus.READY, state.status)
         assertNull(state.refreshCompletedNotice)
 
-        // 手动刷新成功后按去重后的视频组数（2 个视频而非 3 个分 P）生成提示
+        // 手动刷新成功后按不同 aid 的视频数统计，不受分 P 或合集归组影响
         state.refresh()
         state.awaitDirectoryJob()
         val firstNotice = state.refreshCompletedNotice
         assertNotNull(firstNotice)
         firstNotice!!
         assertEquals(2, firstNotice.videoCount)
+        assertEquals(1, state.groups.size)
 
         // 消费过期 id 不应清除当前提示，消费匹配 id 后清零
         state.consumeRefreshCompletedNotice(firstNotice.id + 99)
