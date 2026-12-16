@@ -1,8 +1,10 @@
 package app.n0ull140.localbiliplayer.ui
 
+import android.content.pm.ActivityInfo
 import app.n0ull140.localbiliplayer.cache.CachePlayability
 import app.n0ull140.localbiliplayer.model.SubtitleCue
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import org.junit.Assert.assertEquals
@@ -628,5 +630,58 @@ class PlayerStateTest {
         state.openPanel(PlaybackPanel.Playlist)
         assertEquals(PlaybackPanel.Playlist, state.panel)
         assertTrue(state.handleBack())
+    }
+
+    @Test
+    fun flipLandscapeSideOnlyWorksInLandscapePreservesAcrossVideosAndResolvesActivityOrientation() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Portrait,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = false,
+            initialLandscapeSide = LandscapeSide.Standard,
+        )
+        state.onPlayerReadyChanged(true)
+
+        // 竖屏态下不展示且不响应换边
+        assertFalse(state.canFlipLandscapeSide)
+        assertEquals(LandscapeSide.Standard, state.flipLandscapeSide())
+        assertEquals(LandscapeSide.Standard, state.landscapeSide)
+
+        // 切到横屏后支持换边，并收起面板、唤起控制栏
+        state.toggleOrientation()
+        assertEquals(ScreenOrientation.Landscape, state.orientation)
+        assertTrue(state.canFlipLandscapeSide)
+
+        state.openPanel(PlaybackPanel.More)
+        val flipped = state.flipLandscapeSide()
+        assertEquals(LandscapeSide.Reverse, flipped)
+        assertEquals(LandscapeSide.Reverse, state.landscapeSide)
+        assertNull(state.panel)
+        assertTrue(state.controlsVisible)
+
+        // 跨视频切到竖屏再切回横屏，仍保留上次选择的横屏朝向
+        state.onVideoChanged(newOrientation = ScreenOrientation.Portrait)
+        assertEquals(ScreenOrientation.Portrait, state.orientation)
+        assertEquals(LandscapeSide.Reverse, state.landscapeSide)
+        state.onVideoChanged(newOrientation = ScreenOrientation.Landscape)
+        assertEquals(ScreenOrientation.Landscape, state.orientation)
+        assertEquals(LandscapeSide.Reverse, state.landscapeSide)
+
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            resolveRequestedOrientation(ScreenOrientation.Portrait, LandscapeSide.Standard),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            resolveRequestedOrientation(ScreenOrientation.Portrait, LandscapeSide.Reverse),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            resolveRequestedOrientation(ScreenOrientation.Landscape, LandscapeSide.Standard),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            resolveRequestedOrientation(ScreenOrientation.Landscape, LandscapeSide.Reverse),
+        )
     }
 }

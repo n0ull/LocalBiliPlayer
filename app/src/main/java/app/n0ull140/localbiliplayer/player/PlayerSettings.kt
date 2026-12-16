@@ -21,6 +21,19 @@ enum class ScreenOrientation(val label: String) {
     Landscape("横屏"),
 }
 
+/** 横屏时的屏幕朝向（正向为顶部在左，反向为顶部在右）。 */
+enum class LandscapeSide(val label: String, val shortLabel: String) {
+    Standard("正向横屏 · 顶部在左", "顶部在左"),
+    Reverse("反向横屏 · 顶部在右", "顶部在右"),
+    ;
+
+    val opposite: LandscapeSide
+        get() = when (this) {
+            Standard -> Reverse
+            Reverse -> Standard
+        }
+}
+
 /** 播放连播范围。 */
 enum class PlaybackScope {
     Single,
@@ -96,6 +109,13 @@ class PlayerSettings(context: Context) {
             prefs.edit { putString(KEY_LANDSCAPE, value.name) }
         }
 
+    /** 横屏时的屏幕朝向（播放页换边会同步记住）。 */
+    var landscapeSide: LandscapeSide
+        get() = parseSettingEnum(prefs.getString(KEY_LANDSCAPE_SIDE, null), LandscapeSide.Standard)
+        set(value) {
+            prefs.edit { putString(KEY_LANDSCAPE_SIDE, value.name) }
+        }
+
     /** 打开视频时自动从上次播放位置续播。 */
     var autoResume: Boolean
         get() = prefs.getBoolean(KEY_AUTO_RESUME, true)
@@ -146,6 +166,7 @@ class PlayerSettings(context: Context) {
         const val KEY_RESIZE = "resizeMode"
         const val KEY_PORTRAIT = "portraitDefault"
         const val KEY_LANDSCAPE = "landscapeDefault"
+        const val KEY_LANDSCAPE_SIDE = "landscapeSide"
         const val KEY_AUTO_RESUME = "autoResume"
         const val KEY_SUBTITLES_ENABLED = "subtitlesEnabled"
         const val KEY_BACKGROUND_PLAYBACK = "backgroundPlayback"

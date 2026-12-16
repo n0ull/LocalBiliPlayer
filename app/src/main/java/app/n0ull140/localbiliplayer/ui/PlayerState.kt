@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.n0ull140.localbiliplayer.model.SubtitleCue
 import app.n0ull140.localbiliplayer.model.SubtitleTrack
+import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import java.util.Locale
@@ -29,8 +30,11 @@ internal class PlayerState(
     initialResizeMode: ResizeMode,
     initialLandscape: Boolean = initialOrientation == ScreenOrientation.Landscape,
     initialSubtitlesEnabled: Boolean = true,
+    initialLandscapeSide: LandscapeSide = LandscapeSide.Standard,
 ) {
     var orientation by mutableStateOf(initialOrientation)
+        private set
+    var landscapeSide by mutableStateOf(initialLandscapeSide)
         private set
     var resizeMode by mutableStateOf(initialResizeMode)
         private set
@@ -67,6 +71,7 @@ internal class PlayerState(
         } else {
             ScreenOrientation.Portrait
         }
+    val canFlipLandscapeSide: Boolean get() = orientation == ScreenOrientation.Landscape
     val useController: Boolean get() = !locked && !panelOpen
     val showSystemBars: Boolean get() = !locked && (!isPlayerReady || hasPlaybackError || controlsVisible || panelOpen)
     val showTopBar: Boolean get() = !locked && !panelOpen && (!isPlayerReady || hasPlaybackError || controlsVisible)
@@ -180,6 +185,15 @@ internal class PlayerState(
         orientation = nextOrientation
         panel = null
         revealControls()
+    }
+
+    fun flipLandscapeSide(): LandscapeSide {
+        if (!canFlipLandscapeSide) return landscapeSide
+        val next = landscapeSide.opposite
+        landscapeSide = next
+        panel = null
+        revealControls()
+        return next
     }
 
     fun selectResizeMode(mode: ResizeMode) {
