@@ -109,17 +109,17 @@ internal fun ColumnScope.PlaybackPanelContent(
         PlaybackPanel.More -> {
             if (state.hasChapters) {
                 MenuRow("章节", trailing = "${state.chapters.size} 章") {
-                    state.openPanel(PlaybackPanel.Chapters)
+                    session.openPanel(PlaybackPanel.Chapters)
                 }
             }
             if (state.canSeek) {
                 MenuRow("跳转时间") {
-                    state.openPanel(PlaybackPanel.Seek)
+                    session.openPanel(PlaybackPanel.Seek)
                 }
             }
             if (session.hasMultipleParts) {
                 MenuRow("选集", trailing = session.activeEntry.badge) {
-                    state.openPanel(PlaybackPanel.Parts)
+                    session.openPanel(PlaybackPanel.Parts)
                 }
             }
             if (session.displayQueue.size > 1) {
@@ -129,15 +129,15 @@ internal fun ColumnScope.PlaybackPanelContent(
                     "${session.displayQueue.size}"
                 }
                 MenuRow("播放列表", trailing = countSummary) {
-                    state.openPanel(PlaybackPanel.Playlist)
+                    session.openPanel(PlaybackPanel.Playlist)
                 }
             }
-            MenuRow("切换${state.nextOrientation.label}", onClick = state::toggleOrientation)
+            MenuRow("切换${state.nextOrientation.label}", onClick = session::toggleOrientation)
             if (state.canFlipLandscapeSide) {
                 MenuRow("横屏换边", trailing = state.landscapeSide.shortLabel, onClick = session::flipLandscapeSide)
             }
             MenuRow("播放模式", trailing = effectivePlaybackMode.displayLabel(session.isCollectionGroup)) {
-                state.openPanel(PlaybackPanel.PlaybackMode)
+                session.openPanel(PlaybackPanel.PlaybackMode)
             }
             MenuRow(
                 text = "后台播放",
@@ -173,25 +173,25 @@ internal fun ColumnScope.PlaybackPanelContent(
         }
         PlaybackPanel.Media -> {
             MenuRow("画面比例", trailing = state.resizeMode.shortLabel) {
-                state.openPanel(PlaybackPanel.Resize)
+                session.openPanel(PlaybackPanel.Resize)
             }
             if (state.hasSubtitles) {
                 MenuRow("字幕", trailing = state.subtitleSummary) {
-                    state.openPanel(PlaybackPanel.Subtitle)
+                    session.openPanel(PlaybackPanel.Subtitle)
                 }
                 MenuRow("字幕样式", trailing = subtitleStyleState.activeProfile.name) {
-                    state.openPanel(PlaybackPanel.SubtitleStyle)
+                    session.openPanel(PlaybackPanel.SubtitleStyle)
                 }
             }
             if (audioTracksState.showMenu) {
                 MenuRow("音轨", trailing = audioTracksState.summary) {
-                    state.openPanel(PlaybackPanel.AudioTrack)
+                    session.openPanel(PlaybackPanel.AudioTrack)
                 }
             }
         }
         PlaybackPanel.Resize -> ResizeMode.entries.forEach { mode ->
             MenuRadioRow(mode.label, selected = mode == state.resizeMode) {
-                state.selectResizeMode(mode)
+                session.selectResizeMode(mode)
             }
         }
         PlaybackPanel.Subtitle -> {
@@ -215,12 +215,12 @@ internal fun ColumnScope.PlaybackPanelContent(
         PlaybackPanel.AudioTrack -> {
             MenuRadioRow("关闭", selected = audioTracksState.isDisabled) {
                 controller.disableAudioTrack()
-                state.dismissPanel()
+                session.dismissPanel()
             }
             audioTracksState.tracks.forEach { track ->
                 MenuRadioRow(track.label, selected = track.selected) {
                     controller.selectAudioTrack(track)
-                    state.dismissPanel()
+                    session.dismissPanel()
                 }
             }
         }
@@ -231,7 +231,7 @@ internal fun ColumnScope.PlaybackPanelContent(
                 isCollection = session.isCollectionGroup,
                 selected = selected,
             ) {
-                state.dismissPanel()
+                session.dismissPanel()
                 if (!selected) {
                     session.selectVideo(entry.video)
                 }
@@ -260,7 +260,7 @@ internal fun ColumnScope.PlaybackPanelContent(
                         showPartLabel = showPartLabel,
                         selected = selected,
                         onClick = {
-                            state.dismissPanel()
+                            session.dismissPanel()
                             if (!selected) {
                                 session.selectVideo(item)
                             }
@@ -294,7 +294,7 @@ internal fun ColumnScope.PlaybackPanelContent(
         PlaybackPanel.Speed -> PLAYBACK_SPEEDS.forEach { speed ->
             MenuRadioRow(formatSpeed(speed), selected = speed == playbackSpeed) {
                 controller.setPlaybackSpeed(speed)
-                state.dismissPanel()
+                session.dismissPanel()
             }
         }
         PlaybackPanel.Seek -> SeekTimePanelContent(session = session)

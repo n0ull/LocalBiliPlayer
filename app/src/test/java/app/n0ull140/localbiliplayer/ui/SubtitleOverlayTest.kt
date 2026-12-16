@@ -2,6 +2,7 @@ package app.n0ull140.localbiliplayer.ui
 
 import app.n0ull140.localbiliplayer.model.SubtitlePosition
 import app.n0ull140.localbiliplayer.model.SubtitleStyleDefaults
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,25 +10,25 @@ import org.junit.Test
 class SubtitleOverlayTest {
 
     @Test
-    fun resolveSubtitleBottomPaddingRespectsPositionOrderingAndControlsAvoidanceInvariants() {
+    fun resolveSubtitleBottomPaddingRespectsPositionOrderingAndMeasuredBottomBarContract() {
         for (isLandscape in listOf(false, true)) {
             val low = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.Low,
                 isLandscape = isLandscape,
                 controlsVisible = false,
-                showResumeHint = false,
+                measuredBottomBarDp = 88,
             )
             val standard = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.Standard,
                 isLandscape = isLandscape,
                 controlsVisible = false,
-                showResumeHint = false,
+                measuredBottomBarDp = 88,
             )
             val high = resolveSubtitleBottomPaddingDp(
                 position = SubtitlePosition.High,
                 isLandscape = isLandscape,
                 controlsVisible = false,
-                showResumeHint = false,
+                measuredBottomBarDp = 88,
             )
             assertTrue(low in 1 until standard)
             assertTrue(standard < high)
@@ -38,13 +39,13 @@ class SubtitleOverlayTest {
                 position = position,
                 isLandscape = true,
                 controlsVisible = false,
-                showResumeHint = false,
+                measuredBottomBarDp = 0,
             )
             val portraitBase = resolveSubtitleBottomPaddingDp(
                 position = position,
                 isLandscape = false,
                 controlsVisible = false,
-                showResumeHint = false,
+                measuredBottomBarDp = 0,
             )
             assertTrue(portraitBase > landscapeBase)
 
@@ -53,25 +54,48 @@ class SubtitleOverlayTest {
                     position = position,
                     isLandscape = isLandscape,
                     controlsVisible = false,
-                    showResumeHint = false,
+                    measuredBottomBarDp = 90,
                 )
-                val withControls = resolveSubtitleBottomPaddingDp(
+                val withMeasuredBar = resolveSubtitleBottomPaddingDp(
                     position = position,
                     isLandscape = isLandscape,
                     controlsVisible = true,
-                    showResumeHint = false,
+                    measuredBottomBarDp = 90,
                 )
-                val withResumeHint = resolveSubtitleBottomPaddingDp(
+                val withTallerBar = resolveSubtitleBottomPaddingDp(
                     position = position,
                     isLandscape = isLandscape,
                     controlsVisible = true,
-                    showResumeHint = true,
+                    measuredBottomBarDp = 124,
                 )
-                assertTrue(withControls >= base)
-                assertTrue(withResumeHint > withControls)
-                assertTrue(withResumeHint >= base)
+                assertEquals(maxOf(base, 90 + SUBTITLE_CONTROLS_GAP_DP), withMeasuredBar)
+                assertEquals(maxOf(base, 124 + SUBTITLE_CONTROLS_GAP_DP), withTallerBar)
+                assertTrue(withMeasuredBar >= base)
+                assertTrue(withTallerBar >= withMeasuredBar)
             }
         }
+
+        // 首帧未完成实测（measuredBottomBarDp == 0）时回退至默认底栏高度，防止闪烁
+        assertEquals(
+            DEFAULT_BOTTOM_BAR_HEIGHT_DP + SUBTITLE_CONTROLS_GAP_DP,
+            resolveSubtitleBottomPaddingDp(
+                position = SubtitlePosition.Standard,
+                isLandscape = true,
+                controlsVisible = true,
+                measuredBottomBarDp = 0,
+                showChapterChip = true,
+            ),
+        )
+        assertEquals(
+            DEFAULT_BOTTOM_BAR_HEIGHT_DP + DEFAULT_PORTRAIT_CHAPTER_ROW_DP + SUBTITLE_CONTROLS_GAP_DP,
+            resolveSubtitleBottomPaddingDp(
+                position = SubtitlePosition.Standard,
+                isLandscape = false,
+                controlsVisible = true,
+                measuredBottomBarDp = 0,
+                showChapterChip = true,
+            ),
+        )
 
         val previewLow = previewSubtitleBottomPaddingDp(SubtitlePosition.Low)
         val previewStandard = previewSubtitleBottomPaddingDp(SubtitlePosition.Standard)

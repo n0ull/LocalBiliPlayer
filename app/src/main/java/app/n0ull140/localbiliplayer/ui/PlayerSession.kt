@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.PlaybackException
@@ -106,6 +107,8 @@ internal class PlayerSession internal constructor(
     private val onIntegrateCollection: suspend (String) -> CollectionIntegrationResult,
     private val onMissingVideoRemoved: (VideoItem) -> Unit,
     private val scope: CoroutineScope,
+    private val controlsTimeoutMs: Long = CONTROLS_TIMEOUT_MS,
+    private val resumeHintDurationMs: Long = RESUME_HINT_DURATION_MS,
     createController: (
         groupItemsFor: (VideoItem) -> List<VideoItem>,
         initialPlaybackMode: PlaybackMode,
@@ -216,6 +219,12 @@ internal class PlayerSession internal constructor(
         private set
     var activeChapterIndex by mutableIntStateOf(-1)
         private set
+    var playbackPositionMs by mutableLongStateOf(0L)
+        private set
+    var playbackDurationMs by mutableLongStateOf(initialVideo.durationMs.coerceAtLeast(0L))
+        private set
+    var bufferedPositionMs by mutableLongStateOf(0L)
+        private set
     var backgroundPlayback by mutableStateOf(settings.backgroundPlayback)
         private set
 
@@ -225,6 +234,8 @@ internal class PlayerSession internal constructor(
     private var started = false
     private var closed = false
     private var fetchingChapters = false
+    private var isScrubbing = false
+    private var startupResumeAutoHideActive = false
     private var pendingResumeHint: PendingResumeHint? = null
     private var previousVideoKey = videoMediaId(initialVideo)
     private var previousAid = initialVideo.aid
@@ -236,6 +247,8 @@ internal class PlayerSession internal constructor(
     private var progressSaveJob: Job? = null
     private var subtitlePollJob: Job? = null
     private var chapterPollJob: Job? = null
+    private var timelinePollJob: Job? = null
+    private var controlsHideJob: Job? = null
     private var resumeHintJob: Job? = null
     private var collectionJob: Job? = null
     private var chapterJob: Job? = null
@@ -290,12 +303,116 @@ internal class PlayerSession internal constructor(
         }
     }
 
+    fun toggleControls() {
+        if (closed || !ui.canToggleControls) return
+        ui.toggleControls()
+        if (!ui.controlsVisible) {
+            dismissResumeHint()
+        } else {
+            startupResumeAutoHideActive = false
+        }
+        syncControlsLifecycle()
+    }
+
+    fun keepControlsAlive() {
+        if (closed || !ui.controlsVisible) return
+        startupResumeAutoHideActive = false
+        syncControlsAutoHide()
+    }
+
+    fun onScrubbingChanged(scrubbing: Boolean) {
+        if (closed || isScrubbing == scrubbing) return
+        isScrubbing = scrubbing
+        if (scrubbing) {
+            startupResumeAutoHideActive = false
+            dismissResumeHint()
+        }
+        syncControlsLifecycle()
+    }
+
+    fun openPanel(target: PlaybackPanel) {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        ui.openPanel(target)
+        syncControlsLifecycle()
+    }
+
+    fun dismissPanel() {
+        if (closed) return
+        ui.dismissPanel()
+        syncControlsLifecycle()
+    }
+
+    fun handleBack(): Boolean {
+        if (closed || !ui.handleBack()) return false
+        syncControlsLifecycle()
+        return true
+    }
+
+    fun lock() {
+        if (closed) return
+        dismissResumeHint()
+        ui.lock()
+        syncControlsLifecycle()
+    }
+
+    fun unlock() {
+        if (closed) return
+        ui.unlock()
+        syncControlsLifecycle()
+    }
+
+    fun toggleOrientation() {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        ui.toggleOrientation()
+        syncControlsLifecycle()
+    }
+
+    fun selectResizeMode(mode: ResizeMode) {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        ui.selectResizeMode(mode)
+        syncControlsLifecycle()
+    }
+
+    fun togglePlayPause() {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        controller.togglePlayPause()
+        syncControlsLifecycle()
+    }
+
+    fun seekBack() {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        dismissResumeHint()
+        controller.seekBack()
+        syncControlsLifecycle()
+    }
+
+    fun seekForward() {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        dismissResumeHint()
+        controller.seekForward()
+        syncControlsLifecycle()
+    }
+
+    fun seekToNext() {
+        if (closed) return
+        startupResumeAutoHideActive = false
+        controller.seekToNext()
+        syncControlsLifecycle()
+    }
+
     fun seekTo(positionMs: Long): Boolean {
         if (!controller.seekTo(positionMs)) return false
         dismissResumeHint()
         ui.dismissPanel()
         syncSubtitlePolling()
         syncChapterPolling()
+        syncControlsLifecycle()
         return true
     }
 
@@ -305,6 +422,7 @@ internal class PlayerSession internal constructor(
             dismissResumeHint()
             ui.dismissPanel()
             syncSubtitlePolling()
+            syncControlsLifecycle()
         }
     }
 
@@ -313,23 +431,27 @@ internal class PlayerSession internal constructor(
         controller.restart()
         clearProgress(current, activeGroup?.collection?.id)
         dismissResumeHint()
+        syncControlsLifecycle()
     }
 
     fun selectSubtitle(trackId: String?) {
         settings.subtitlesEnabled = trackId != null
         ui.selectSubtitle(trackId)
         syncSubtitlePolling()
+        syncControlsLifecycle()
     }
 
     fun selectPlaybackMode(mode: PlaybackMode) {
         controller.setPlaybackMode(mode)
         settings.playbackMode = mode
         ui.dismissPanel()
+        syncControlsLifecycle()
     }
 
     fun flipLandscapeSide() {
         val next = ui.flipLandscapeSide()
         settings.landscapeSide = next
+        syncControlsLifecycle()
     }
 
     fun toggleBackgroundPlayback() {
@@ -337,11 +459,13 @@ internal class PlayerSession internal constructor(
         backgroundPlayback = next
         settings.backgroundPlayback = next
         ui.dismissPanel()
+        syncControlsLifecycle()
     }
 
     fun integrateCollection() {
         if (closed) return
         ui.dismissPanel()
+        syncControlsLifecycle()
         val targetAid = activeVideo.aid
         emitMessage("正在查询所属合集…")
         collectionJob?.cancel()
@@ -368,6 +492,7 @@ internal class PlayerSession internal constructor(
             return
         }
         ui.dismissPanel()
+        syncControlsLifecycle()
         fetchingChapters = true
         val targetVideo = activeVideo
         emitMessage("正在查询视频章节…")
@@ -401,6 +526,7 @@ internal class PlayerSession internal constructor(
     fun clearChapters() {
         if (closed) return
         ui.dismissPanel()
+        syncControlsLifecycle()
         val targetVideo = activeVideo
         chapterJob?.cancel()
         chapterJob = scope.launch {
@@ -428,11 +554,13 @@ internal class PlayerSession internal constructor(
         observerJobs += scope.launch {
             controller.player.collect { player ->
                 ui.onPlayerReadyChanged(player != null)
+                syncControlsLifecycle()
             }
         }
         observerJobs += scope.launch {
             controller.hasPlayerError.collect { hasError ->
                 ui.onPlayerErrorChanged(hasError)
+                syncControlsLifecycle()
             }
         }
         observerJobs += scope.launch {
@@ -453,12 +581,14 @@ internal class PlayerSession internal constructor(
                 syncProgressSavePolling(playing)
                 syncSubtitlePolling()
                 syncChapterPolling()
+                syncControlsLifecycle()
             }
         }
         observerJobs += scope.launch {
             controller.positionDiscontinuityTick.collect {
                 syncSubtitlePolling()
                 syncChapterPolling()
+                refreshTimelineSnapshot()
             }
         }
     }
@@ -466,7 +596,10 @@ internal class PlayerSession internal constructor(
     private suspend fun openInitialVideo() {
         val problem = checkAndHandlePlayability(initialVideo, removeFromControllerQueue = false)
         ui.onBlockReasonResolved(problem)
-        if (problem != null) return
+        if (problem != null) {
+            syncControlsLifecycle()
+            return
+        }
         val resumePositionMs = resolveAutoResumeMs(initialVideo)
         if (resumePositionMs != null) {
             showResumeHint(resumePositionMs)
@@ -507,12 +640,15 @@ internal class PlayerSession internal constructor(
         ui.onVideoChanged(nextOrientation)
         activeSubtitleLines = emptyList()
         activeChapterIndex = -1
+        startupResumeAutoHideActive = false
         resumeHintJob?.cancel()
+        resumeHintJob = null
         val pending = pendingResumeHint
         if (pending != null && pending.mediaId == currentKey) {
             showResumeHint(pending.positionMs)
             pendingResumeHint = null
         }
+        syncControlsLifecycle()
         loadSidecarsFor(nextVideo)
     }
 
@@ -588,17 +724,68 @@ internal class PlayerSession internal constructor(
         }
     }
 
+    private fun syncControlsLifecycle() {
+        syncTimelinePolling()
+        syncControlsAutoHide()
+    }
+
+    private fun refreshTimelineSnapshot() {
+        playbackPositionMs = controller.currentPositionMs()
+        playbackDurationMs = controller.durationMs(activeVideo.durationMs)
+        bufferedPositionMs = controller.bufferedPositionMs()
+    }
+
+    private fun syncTimelinePolling() {
+        timelinePollJob?.cancel()
+        timelinePollJob = null
+        refreshTimelineSnapshot()
+        if (closed || !ui.showBottomControls || isScrubbing || !controller.isPlaying.value) return
+        timelinePollJob = scope.launch {
+            while (true) {
+                delay(TIMELINE_POLL_INTERVAL_MS.milliseconds)
+                refreshTimelineSnapshot()
+            }
+        }
+    }
+
+    private fun syncControlsAutoHide() {
+        controlsHideJob?.cancel()
+        controlsHideJob = null
+        if (closed || !ui.showBottomControls || isScrubbing || !controller.isPlaying.value) return
+        if (startupResumeAutoHideActive && resumeHintJob?.isActive == true) return
+        controlsHideJob = scope.launch {
+            delay(controlsTimeoutMs.milliseconds)
+            if (!closed && ui.showBottomControls && !isScrubbing && controller.isPlaying.value) {
+                ui.hideControls()
+                syncTimelinePolling()
+            }
+        }
+    }
+
     private fun showResumeHint(positionMs: Long) {
         ui.showResumeHint(positionMs)
         resumeHintJob?.cancel()
+        startupResumeAutoHideActive = false
         if (ui.resumeHintPositionMs == null || closed) return
+        startupResumeAutoHideActive = true
+        controlsHideJob?.cancel()
+        controlsHideJob = null
         resumeHintJob = scope.launch {
-            delay(RESUME_HINT_DURATION_MS.milliseconds)
+            delay(resumeHintDurationMs.milliseconds)
+            val shouldHideControlsTogether = startupResumeAutoHideActive
+            startupResumeAutoHideActive = false
             ui.dismissResumeHint()
+            if (shouldHideControlsTogether && controller.isPlaying.value && !isScrubbing && ui.controlsVisible) {
+                ui.hideControls()
+                syncTimelinePolling()
+            } else {
+                syncControlsAutoHide()
+            }
         }
     }
 
     private fun dismissResumeHint() {
+        startupResumeAutoHideActive = false
         resumeHintJob?.cancel()
         resumeHintJob = null
         ui.dismissResumeHint()
@@ -643,6 +830,8 @@ internal class PlayerSession internal constructor(
         progressSaveJob?.cancel()
         subtitlePollJob?.cancel()
         chapterPollJob?.cancel()
+        timelinePollJob?.cancel()
+        controlsHideJob?.cancel()
         resumeHintJob?.cancel()
         collectionJob?.cancel()
         chapterJob?.cancel()

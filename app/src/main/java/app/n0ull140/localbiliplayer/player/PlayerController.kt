@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -106,6 +107,12 @@ class PlayerController internal constructor(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _shouldShowPlayButton = MutableStateFlow(true)
+    val shouldShowPlayButton: StateFlow<Boolean> = _shouldShowPlayButton.asStateFlow()
+
+    private val _hasNextItem = MutableStateFlow(false)
+    val hasNextItem: StateFlow<Boolean> = _hasNextItem.asStateFlow()
+
     private val _hasPlayerError = MutableStateFlow(false)
     val hasPlayerError: StateFlow<Boolean> = _hasPlayerError.asStateFlow()
 
@@ -130,6 +137,7 @@ class PlayerController internal constructor(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+            refreshTransportState()
             if (isPlaying) {
                 pausedByBackground = false
                 consecutiveErrorSkips = 0
@@ -139,15 +147,25 @@ class PlayerController internal constructor(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            refreshTransportState()
             if (playWhenReady) {
                 pausedByBackground = false
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            refreshTransportState()
             if (playbackState == Player.STATE_ENDED) {
                 emitCurrentCheckpoint()
             }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            refreshTransportState()
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            refreshTransportState()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -198,6 +216,7 @@ class PlayerController internal constructor(
             if (!sameVideoSequence(activeQueue, targetQueue)) {
                 syncPlayerQueueKeepingCurrent(current, targetQueue, resolved)
             }
+            refreshTransportState(current)
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -210,6 +229,7 @@ class PlayerController internal constructor(
 
         override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
             refreshAudioTracks()
+            refreshTransportState()
         }
     }
 
@@ -263,6 +283,7 @@ class PlayerController internal constructor(
             applyParameters(existing)
             existing.seekTo(targetIndex, clampedStartMs)
             existing.playWhenReady = true
+            refreshTransportState(existing)
             _positionDiscontinuityTick.value++
         } else {
             loadQueueIntoPlayer(
@@ -291,6 +312,7 @@ class PlayerController internal constructor(
             } finally {
                 mutatingQueue = false
             }
+            refreshTransportState(current)
         }
     }
 
@@ -317,6 +339,7 @@ class PlayerController internal constructor(
         }
         _player.value = nextPlayer
         refreshAudioTracks(nextPlayer)
+        refreshTransportState(nextPlayer)
         _positionDiscontinuityTick.value++
     }
 
@@ -324,6 +347,46 @@ class PlayerController internal constructor(
         val current = _player.value ?: return
         current.seekTo(0L)
         current.playWhenReady = true
+        refreshTransportState(current)
+        _positionDiscontinuityTick.value++
+    }
+
+    fun togglePlayPause() {
+        val current = _player.value ?: return
+        if (current.playerError != null) return
+        val showPlay = resolveShouldShowPlayButton(current)
+        if (showPlay) {
+            if (current.playbackState == Player.STATE_ENDED) {
+                current.seekToDefaultPosition()
+            } else if (current.playbackState == Player.STATE_IDLE) {
+                current.prepare()
+            }
+            current.play()
+        } else {
+            current.pause()
+        }
+        refreshTransportState(current)
+    }
+
+    fun seekBack() {
+        val current = _player.value ?: return
+        if (current.playbackState == Player.STATE_IDLE || current.playerError != null) return
+        current.seekBack()
+        _positionDiscontinuityTick.value++
+    }
+
+    fun seekForward() {
+        val current = _player.value ?: return
+        if (current.playbackState == Player.STATE_IDLE || current.playerError != null) return
+        current.seekForward()
+        _positionDiscontinuityTick.value++
+    }
+
+    fun seekToNext() {
+        val current = _player.value ?: return
+        if (!current.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) || !current.hasNextMediaItem()) return
+        current.seekToNext()
+        refreshTransportState(current)
         _positionDiscontinuityTick.value++
     }
 
@@ -360,6 +423,14 @@ class PlayerController internal constructor(
     }
 
     fun currentPositionMs(): Long = _player.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
+
+    fun bufferedPositionMs(): Long = _player.value?.bufferedPosition?.coerceAtLeast(0L) ?: 0L
+
+    fun seekBackIncrementMs(): Long =
+        _player.value?.seekBackIncrement?.takeIf { it > 0L } ?: DEFAULT_SEEK_BACK_INCREMENT_MS
+
+    fun seekForwardIncrementMs(): Long =
+        _player.value?.seekForwardIncrement?.takeIf { it > 0L } ?: DEFAULT_SEEK_FORWARD_INCREMENT_MS
 
     fun durationMs(fallbackDurationMs: Long = 0L): Long =
         effectiveDurationMs(_player.value?.duration ?: 0L, fallbackDurationMs)
@@ -424,8 +495,10 @@ class PlayerController internal constructor(
         applyParameters(current)
         val video = _currentVideo.value ?: return
         val targetQueue = resolveActiveQueueFor(video, _playbackMode.value)
-        if (sameVideoSequence(activeQueue, targetQueue)) return
-        syncPlayerQueueKeepingCurrent(current, targetQueue, video)
+        if (!sameVideoSequence(activeQueue, targetQueue)) {
+            syncPlayerQueueKeepingCurrent(current, targetQueue, video)
+        }
+        refreshTransportState(current)
     }
 
     fun disableAudioTrack() {
@@ -463,6 +536,8 @@ class PlayerController internal constructor(
         _player.value = null
         _platformSessionToken.value = null
         _isPlaying.value = false
+        _shouldShowPlayButton.value = true
+        _hasNextItem.value = false
         _hasPlayerError.value = false
         _audioTracks.value = AudioTracksState()
         current.removeListener(playerListener)
@@ -504,6 +579,7 @@ class PlayerController internal constructor(
         } finally {
             mutatingQueue = false
         }
+        refreshTransportState(player)
         _positionDiscontinuityTick.value++
     }
 
@@ -543,6 +619,7 @@ class PlayerController internal constructor(
         } finally {
             mutatingQueue = false
         }
+        refreshTransportState(player)
     }
 
     private fun handlePlayerError(error: PlaybackException) {
@@ -605,6 +682,21 @@ class PlayerController internal constructor(
             currentParts = groupItemsFor(video),
             sessionQueue = _sessionQueue.value,
         )
+
+    private fun refreshTransportState(target: Player? = _player.value) {
+        if (target == null) {
+            _shouldShowPlayButton.value = true
+            _hasNextItem.value = false
+            return
+        }
+        _shouldShowPlayButton.value = resolveShouldShowPlayButton(target)
+        _hasNextItem.value = target.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) && target.hasNextMediaItem()
+    }
+
+    private fun resolveShouldShowPlayButton(target: Player): Boolean =
+        target.playbackState == Player.STATE_IDLE ||
+            target.playbackState == Player.STATE_ENDED ||
+            !target.playWhenReady
 
     private fun refreshAudioTracks(target: Player? = _player.value) {
         if (target == null || !target.isCommandAvailable(Player.COMMAND_GET_TRACKS)) {
@@ -865,3 +957,5 @@ private fun resolveAudioLanguageLabel(language: String?): String? {
 }
 
 private const val DEFAULT_AUDIO_TRACK_LABEL = "默认音轨"
+private const val DEFAULT_SEEK_BACK_INCREMENT_MS = 5_000L
+private const val DEFAULT_SEEK_FORWARD_INCREMENT_MS = 15_000L
