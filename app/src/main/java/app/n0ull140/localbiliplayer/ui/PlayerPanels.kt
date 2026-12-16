@@ -107,11 +107,6 @@ internal fun ColumnScope.PlaybackPanelContent(
 
     when (panel) {
         PlaybackPanel.More -> {
-            if (state.hasChapters) {
-                MenuRow("章节", trailing = "${state.chapters.size} 章") {
-                    session.openPanel(PlaybackPanel.Chapters)
-                }
-            }
             if (state.canSeek) {
                 MenuRow("跳转时间") {
                     session.openPanel(PlaybackPanel.Seek)
