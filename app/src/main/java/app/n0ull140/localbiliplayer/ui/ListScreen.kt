@@ -399,9 +399,9 @@ private fun LibraryVideos(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val count = if (state.filter.isActive || state.hasSearchQuery) {
-                stringResource(R.string.library_filter_count, visibleGroups.size, state.groups.size)
+                stringResource(R.string.library_filter_count, state.visibleVideoCount, state.totalVideoCount)
             } else {
-                stringResource(R.string.library_video_count, visibleGroups.size)
+                stringResource(R.string.library_video_count, state.totalVideoCount)
             }
             Text(
                 count,

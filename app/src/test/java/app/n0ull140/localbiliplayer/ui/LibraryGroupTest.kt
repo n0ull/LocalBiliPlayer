@@ -120,6 +120,28 @@ class LibraryGroupTest {
                 partMatchesFilter = FakePart::matchesFilter,
             ),
         )
+        // 搜索命中 c1（未通过筛选）而筛选仅命中 c2 时，同组内无条目同时满足两者，不应误保留分组
+        assertFalse(
+            matchesGroupQueryAndFilter(
+                title = "全流程攻略",
+                parts = parts,
+                partTitleOf = FakePart::partTitle,
+                query = "开场",
+                isFilterActive = true,
+                partMatchesFilter = FakePart::matchesFilter,
+            ),
+        )
+    }
+
+    @Test
+    fun countDistinctVideoAidsDeduplicatesMultiPartItems() {
+        val items = listOf(
+            FakePart(aid = "a1", cid = "c1", pageIndex = 1),
+            FakePart(aid = "a1", cid = "c2", pageIndex = 2),
+            FakePart(aid = "a2", cid = "c3", pageIndex = 1),
+        )
+        assertEquals(2, countDistinctVideoAids(items, FakePart::aid))
+        assertEquals(0, countDistinctVideoAids(emptyList<FakePart>(), FakePart::aid))
     }
 
     @Test

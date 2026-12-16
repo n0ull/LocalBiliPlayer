@@ -50,14 +50,24 @@ class ListStateRefreshTest {
         assertEquals(LibraryStatus.READY, state.status)
         assertNull(state.refreshCompletedNotice)
 
-        // 手动刷新成功后按不同 aid 的视频数统计，不受分 P 或合集归组影响
+        // 手动刷新成功后按不同 aid 的视频数统计，不受分 P 或合集归组影响，且与首页顶部计数口径一致
         state.refresh()
         state.awaitDirectoryJob()
         val firstNotice = state.refreshCompletedNotice
         assertNotNull(firstNotice)
         firstNotice!!
         assertEquals(2, firstNotice.videoCount)
+        assertEquals(2, state.totalVideoCount)
+        assertEquals(2, state.visibleVideoCount)
         assertEquals(1, state.groups.size)
+
+        // 搜索仅命中合集内单条视频时，顶部可见数与展平播放队列一致
+        state.openSearch()
+        state.titleSearch!!.edit { append("测试视频 2") }
+        assertEquals(1, state.visibleVideoCount)
+        assertEquals(2, state.totalVideoCount)
+        state.closeSearch()
+        assertEquals(2, state.visibleVideoCount)
 
         // 消费过期 id 不应清除当前提示，消费匹配 id 后清零
         state.consumeRefreshCompletedNotice(firstNotice.id + 99)

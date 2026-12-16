@@ -279,6 +279,11 @@ internal fun <T> groupPartsByAid(
     }
 }
 
+internal fun <T> countDistinctVideoAids(
+    items: List<T>,
+    aidOf: (T) -> String,
+): Int = items.mapTo(HashSet(), aidOf).size
+
 internal fun <T> matchesGroupQueryAndFilter(
     title: String,
     parts: List<T>,
@@ -288,11 +293,11 @@ internal fun <T> matchesGroupQueryAndFilter(
     partMatchesFilter: (T) -> Boolean,
 ): Boolean {
     val keyword = query.trim()
-    val matchesKeyword = keyword.isEmpty() ||
-        title.contains(keyword, ignoreCase = true) ||
-        parts.any { partTitleOf(it).contains(keyword, ignoreCase = true) }
-    val matchesFilter = !isFilterActive || parts.any(partMatchesFilter)
-    return matchesKeyword && matchesFilter
+    val titleMatched = keyword.isEmpty() || title.contains(keyword, ignoreCase = true)
+    return parts.any { part ->
+        (!isFilterActive || partMatchesFilter(part)) &&
+            (titleMatched || partTitleOf(part).contains(keyword, ignoreCase = true))
+    }
 }
 
 internal fun <T> pickDefaultPartFrom(

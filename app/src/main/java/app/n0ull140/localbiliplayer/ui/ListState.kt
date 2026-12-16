@@ -114,6 +114,14 @@ internal class ListState internal constructor(
     val groups by derivedStateOf { groupLibraryVideos(items.map(VideoListItem::video), collections) }
     private val orderedGroups by derivedStateOf { sortVideoGroups(groups, sort) }
     val visibleGroups by derivedStateOf { filterVideoGroups(orderedGroups, filter, titleQuery) }
+    val totalVideoCount by derivedStateOf { countDistinctVideoAids(items) { it.video.aid } }
+    val visibleVideoCount by derivedStateOf {
+        if (filter.isActive || hasSearchQuery) {
+            countDistinctVideoAids(flattenPlaybackQueue(visibleGroups, filter, titleQuery), VideoItem::aid)
+        } else {
+            totalVideoCount
+        }
+    }
     var expandedKeys by mutableStateOf<Set<String>>(emptySet())
         private set
     var expandedSearchKeys by mutableStateOf<Set<String>>(emptySet())
@@ -231,7 +239,7 @@ internal class ListState internal constructor(
                         status = LibraryStatus.READY
                         refreshCompletedNotice = RefreshCompletedNotice(
                             id = ++nextRefreshNoticeId,
-                            videoCount = sorted.map { it.video.aid }.distinct().size,
+                            videoCount = countDistinctVideoAids(sorted) { it.video.aid },
                         )
                     }
                     ScanResult.NoPermission -> {
