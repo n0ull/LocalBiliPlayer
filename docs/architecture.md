@@ -15,7 +15,7 @@ ui (Compose 页面与状态)
 - `model`：放纯数据结构和少量值校验（如 `VideoItem`、`VideoCollection`、`VideoChapter`、`SubtitleTrack`、`SubtitleStyleProfile`）。除了 `VideoItem` 用了 `android.net.Uri`，其余都是纯 Kotlin，不碰 IO 和 UI。
 - `cache`：以 `CacheRepository` 为唯一对外入口，收拢 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查、扫描快照（`ScanResultStore`），以及按需查询 B 站合集（`BiliCollectionClient`）与独立合集清单持久化（`CollectionStore`）、按需查询官方时间线章节（`BiliChapterClient`）与独立章节缓存（`ChapterStore`）。
 - `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，配合 `HeadsetButtonHandler` 处理有线单键耳机连击与蓝牙媒体键分发；由 `PlayerController` 在会话内复用 `MediaController` 连接，统一管住播放队列、播放模式（`PlaybackMode`）、倍速、音轨状态与平台会话 Token，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
-- `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责，页面状态放在 `ListState` 和 `PlayerState`。
+- `ui`：五个 Compose 页面（列表、播放、设置、字幕样式、验证），路由与系统栏外观写在 `MainActivity`，主题与外观偏好持久化由 `AppTheme` / `ThemeStore` 负责；首页由 `ListState` 承载列表与缓存交互，播放页由 `PlayerSession`（内持纯 UI 状态机 `PlayerState` 与 `PlayerController`）统一承载会话编排与设置双向同步，`PlayerPanels` 承载播放页各弹窗面板，`PlayerScreen` 聚焦主画面渲染与 Android 窗口/视图边界。
 
 ## 视频是怎么播出来的
 
@@ -60,11 +60,14 @@ download/<aid>/c_<cid>/
 - 前台与后台共用单一 `PlaybackService`（换取切换「后台播放」无闪烁、无双引擎分叉），因此关闭「后台播放」时系统通知区仍可能保留媒体卡片，切后台暂停后若在卡片上手动点播放会在后台继续出声；MIUI 省电策略/自启动限制属于系统级约束，极端内存压力下仍可能被系统回收。
 - 开播前 4.5 秒显示 `ResumeHintBar` 续播提示期间，`resolveSubtitleBottomPaddingDp` 为避让续播条会将字幕抬高至 `164dp`（横屏下接近屏幕中线），待续播提示消失后回落。
 
-**架构债与顺带发现（按需随新功能演进，不提前重构）**
+**架构债与顺带发现（按需随新功能演进，不提前重构；当前总追踪 `#9`）**
 
-- **播放页会话协调集中（`#9`）**：`PlayerScreen` 内通过多条 `LaunchedEffect` / `DisposableEffect` 串联 `PlayerController`、`PlayerState`、`PlaybackProgressStore` 与 `SubtitleStyleStore`；目前已叠加合集与时间轴章节，后续开发手势等新功能前应将播放会话级协调收拢为窄接口深模块。
-- **顺带发现（现状可接受）**：
-  - 播放页内三类开关按各自耦合边界存放（`subtitlesEnabled` 在 `PlayerState`、`playbackMode` 在 `PlayerController`、`backgroundPlayback` 在页面局部状态），无共享可变状态，不强行合并为单一配置容器。
+- **顺带发现与观察项（现状可接受，暂不提前重构）**：
+  - **`CacheRepository` 职责观察（`#21`）**：已收拢本地扫描/预检/字幕、合集（`BiliCollectionClient` / `CollectionStore`）与章节（`BiliChapterClient` / `ChapterStore`）三类职责；当前体量仍克制，保持单一入口不提前拆分，后续再叠加弹幕或评论等远端能力前需评估拆分。
+  - **`PlayerController` 接口宽度观察（`#22`）**：对外暴露的状态流与时序契约（如 `checkpointProgress`、`onEnterBackground`、`refreshGroupQueue`、`removeFromQueue`、`release`）偏宽；外层已由 `PlayerSession` 收口，内部暂无需重写。
+  - **底栏与 Compose 叠加层避让高度契约（`#23`）**：底部 `playback_controls.xml`（Media3 View 层）与 Compose 叠加层（`SubtitleOverlay`、`ResumeHintBar`）各自独立估算避让高度，缺少跨层高度契约；新增底部悬浮元素容易挤压横屏字幕空间。
+  - **`ScanResultStore` JSON 解析分叉（`#24`）**：仍使用 `org.json`（因而测试留在 `androidTest`），与其余共用 `SimpleJsonReader` 的存储模块略有分叉，暂不单独重写。
+  - 播放页内各开关按各自权威来源存放（`PlayerState`、`PlayerController`、`PlayerSession`），无共享可变状态时不强行合并为大一统配置容器，写回 `PlayerSettings` 的四项双向设置统一由 `PlayerSession` 负责。
 
 **以后再做（当前未实现）**
 
