@@ -24,6 +24,7 @@ import app.n0ull140.localbiliplayer.player.PlayerController
 import app.n0ull140.localbiliplayer.player.ResizeMode
 import app.n0ull140.localbiliplayer.player.ScreenOrientation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -266,6 +267,112 @@ class PlayerSessionTest {
         }
     }
 
+    @Test
+    fun startupResumeHintExtendsControlsAutoHideAndManualToggleDismissesBoth() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val v2 = video(aid = "a_2", cid = "c_2")
+        val stub = FakeSessionPlayer()
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1, v2),
+            loadProgress = { 30_000L },
+            controlsTimeoutMs = 80L,
+            resumeHintDurationMs = 220L,
+            scope = this,
+            player = stub,
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            assertTrue(session.ui.controlsVisible)
+            assertTrue(session.ui.showResumeHint)
+
+            // 超过普通 80ms 控制栏超时后，仍随续播提示一并保持可见
+            delay(130L)
+            assertTrue(session.ui.controlsVisible)
+            assertTrue(session.ui.showResumeHint)
+
+            // 到达 220ms 后，控制栏与续播提示同步收起
+            delay(150L)
+            assertFalse(session.ui.controlsVisible)
+            assertFalse(session.ui.showResumeHint)
+        } finally {
+            session.close()
+        }
+
+        // 手动点击隐藏控制栏时，同步收起续播提示避免悬空
+        val manualStub = FakeSessionPlayer()
+        val manualSession = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1, v2),
+            loadProgress = { 30_000L },
+            controlsTimeoutMs = 80L,
+            resumeHintDurationMs = 500L,
+            scope = this,
+            player = manualStub,
+        )
+        try {
+            manualSession.start()
+            manualSession.awaitIdle()
+            assertTrue(manualSession.ui.controlsVisible)
+            assertTrue(manualSession.ui.showResumeHint)
+
+            manualSession.toggleControls()
+            assertFalse(manualSession.ui.controlsVisible)
+            assertFalse(manualSession.ui.showResumeHint)
+        } finally {
+            manualSession.close()
+        }
+    }
+
+    @Test
+    fun pausedOrScrubbingKeepsControlsVisibleAndTransportActionsDelegateToPlayer() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val v2 = video(aid = "a_2", cid = "c_2")
+        val stub = FakeSessionPlayer()
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1, v2),
+            controlsTimeoutMs = 100L,
+            resumeHintDurationMs = 200L,
+            scope = this,
+            player = stub,
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            assertTrue(session.ui.controlsVisible)
+
+            // 拖动进度条期间控制栏不自动隐藏
+            session.onScrubbingChanged(true)
+            delay(160L)
+            assertTrue(session.ui.controlsVisible)
+
+            // 暂停播放后结束拖动，控制栏保持常显
+            session.togglePlayPause()
+            session.onScrubbingChanged(false)
+            assertTrue(session.controller.shouldShowPlayButton.value)
+            delay(160L)
+            assertTrue(session.ui.controlsVisible)
+
+            // 快退、快进、下一集均委托到 Player
+            session.seekBack()
+            session.seekForward()
+            session.seekToNext()
+            assertEquals(1, stub.seekBackCalls)
+            assertEquals(1, stub.seekForwardCalls)
+            assertEquals(1, stub.seekToNextCalls)
+
+            // 恢复播放后按普通超时自动隐藏
+            session.togglePlayPause()
+            assertFalse(session.controller.shouldShowPlayButton.value)
+            delay(160L)
+            assertFalse(session.ui.controlsVisible)
+        } finally {
+            session.close()
+        }
+    }
+
     private fun createSession(
         initialVideo: VideoItem,
         initialQueue: List<VideoItem>,
@@ -281,6 +388,8 @@ class PlayerSessionTest {
         clearProgress: (VideoItem, String?) -> Unit = { _, _ -> },
         onIntegrateCollection: suspend (String) -> CollectionIntegrationResult = { CollectionIntegrationResult.NotInCollection },
         onMissingVideoRemoved: (VideoItem) -> Unit = {},
+        controlsTimeoutMs: Long = CONTROLS_TIMEOUT_MS,
+        resumeHintDurationMs: Long = RESUME_HINT_DURATION_MS,
         scope: kotlinx.coroutines.CoroutineScope,
         player: FakeSessionPlayer,
     ): PlayerSession = PlayerSession(
@@ -300,6 +409,8 @@ class PlayerSessionTest {
         onIntegrateCollection = onIntegrateCollection,
         onMissingVideoRemoved = onMissingVideoRemoved,
         scope = scope,
+        controlsTimeoutMs = controlsTimeoutMs,
+        resumeHintDurationMs = resumeHintDurationMs,
         createController = { groupItemsFor, initialMode, onCheckpoint, onItemError ->
             PlayerController(
                 connectPlayer = { player.proxy },
@@ -351,6 +462,7 @@ class PlayerSessionTest {
     private class FakeSessionPlayer {
         private val commands = Player.Commands.Builder()
             .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .add(Player.COMMAND_SEEK_TO_NEXT)
             .add(Player.COMMAND_STOP)
             .build()
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
@@ -363,7 +475,25 @@ class PlayerSessionTest {
         var currentMediaItemIndex: Int = 0
         val mediaItems = mutableListOf<MediaItem>()
         var released: Boolean = false
+        var seekBackCalls: Int = 0
+        var seekForwardCalls: Int = 0
+        var seekToNextCalls: Int = 0
         val listeners = mutableListOf<Player.Listener>()
+
+        private fun currentIsPlaying(): Boolean =
+            playWhenReady && playbackState == Player.STATE_READY && playerError == null
+
+        private fun updatePlayWhenReady(next: Boolean) {
+            val wasPlaying = currentIsPlaying()
+            playWhenReady = next
+            val nowPlaying = currentIsPlaying()
+            listeners.toList().forEach {
+                it.onPlayWhenReadyChanged(next, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                if (wasPlaying != nowPlaying) {
+                    it.onIsPlayingChanged(nowPlaying)
+                }
+            }
+        }
 
         val proxy: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,
@@ -388,19 +518,40 @@ class PlayerSessionTest {
                     listeners -= args[0] as Player.Listener
                     Unit
                 }
-                "isPlaying" -> playWhenReady && playbackState == Player.STATE_READY && playerError == null
+                "isPlaying" -> currentIsPlaying()
                 "getPlayWhenReady" -> playWhenReady
                 "setPlayWhenReady" -> {
-                    playWhenReady = args[0] as Boolean
+                    updatePlayWhenReady(args[0] as Boolean)
                     Unit
                 }
                 "pause" -> {
-                    playWhenReady = false
+                    updatePlayWhenReady(false)
                     Unit
                 }
                 "play" -> {
-                    playWhenReady = true
+                    updatePlayWhenReady(true)
                     Unit
+                }
+                "seekBack" -> {
+                    seekBackCalls++
+                    Unit
+                }
+                "seekForward" -> {
+                    seekForwardCalls++
+                    Unit
+                }
+                "seekToNext" -> {
+                    seekToNextCalls++
+                    Unit
+                }
+                "seekToDefaultPosition" -> {
+                    currentPosition = 0L
+                    Unit
+                }
+                "hasNextMediaItem" -> when {
+                    mediaItems.isEmpty() -> false
+                    repeatMode == Player.REPEAT_MODE_ALL -> true
+                    else -> currentMediaItemIndex + 1 < mediaItems.size
                 }
                 "getPlayerError" -> playerError
                 "isCommandAvailable" -> commands.contains(args[0] as Int)
@@ -409,6 +560,9 @@ class PlayerSessionTest {
                 "getDuration" -> duration
                 "getPlaybackState" -> playbackState
                 "getCurrentPosition" -> currentPosition
+                "getBufferedPosition" -> currentPosition
+                "getSeekBackIncrement" -> 5_000L
+                "getSeekForwardIncrement" -> 15_000L
                 "getMaxSeekToPreviousPosition" -> 3_000L
                 "getMediaItemCount" -> mediaItems.size
                 "getCurrentMediaItemIndex" -> currentMediaItemIndex

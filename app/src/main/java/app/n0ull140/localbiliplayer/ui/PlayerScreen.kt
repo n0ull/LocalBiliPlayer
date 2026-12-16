@@ -1,13 +1,8 @@
 package app.n0ull140.localbiliplayer.ui
 
-import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.util.Pair
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -15,7 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,8 +62,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -76,11 +69,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -90,7 +81,6 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.n0ull140.localbiliplayer.R
 import app.n0ull140.localbiliplayer.cache.CacheRepository
-import app.n0ull140.localbiliplayer.model.VideoChapter
 import app.n0ull140.localbiliplayer.model.VideoItem
 import app.n0ull140.localbiliplayer.player.LandscapeSide
 import app.n0ull140.localbiliplayer.player.PlaybackProgressStore
@@ -101,7 +91,6 @@ import app.n0ull140.localbiliplayer.player.SubtitleStyleStore
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import android.media.session.MediaController as PlatformMediaController
-import androidx.media3.ui.R as Media3UiR
 
 @UnstableApi
 @Composable
@@ -142,7 +131,6 @@ internal fun PlayerScreen(
     }
     val state = session.ui
     val player by session.controller.player.collectAsState()
-    val playbackSpeed by session.controller.playbackSpeed.collectAsState()
     val platformSessionToken by session.controller.platformSessionToken.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
 
@@ -190,45 +178,21 @@ internal fun PlayerScreen(
         onBack()
     }
     BackHandler {
-        if (!state.handleBack()) exitPlayer()
+        if (!session.handleBack()) exitPlayer()
     }
 
     val controlsInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
-    val density = LocalDensity.current
-    val layoutDirection = LocalLayoutDirection.current
-    val lastRevealTick = remember { intArrayOf(-1) }
     val screenshotScope = rememberCoroutineScope()
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var savingScreenshot by remember { mutableStateOf(false) }
+    var measuredBottomBarDp by remember(state.isLandscape, state.showChapterChip) { mutableIntStateOf(0) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // 第 1 层：纯视频渲染壳（禁用 Media3 内置控制器，彻底解耦控制栏与触摸拦截）。
         AndroidView(
             factory = { ctx ->
-                @SuppressLint("InflateParams") // 根视图的尺寸由 AndroidView 提供。
-                val view = LayoutInflater.from(ctx).inflate(R.layout.player_view, null) as PlayerView
-                playerView = view
-                view.apply {
-                    requireViewById<Button>(R.id.player_speed).setOnClickListener {
-                        state.openPanel(PlaybackPanel.Speed)
-                    }
-                    requireViewById<View>(R.id.player_media_settings).setOnClickListener {
-                        state.openPanel(PlaybackPanel.Media)
-                    }
-                    val positionView = requireViewById<View>(Media3UiR.id.exo_position)
-                    positionView.setOnClickListener {
-                        state.openPanel(PlaybackPanel.Seek)
-                    }
-                    ViewCompat.replaceAccessibilityAction(
-                        positionView,
-                        AccessibilityActionCompat.ACTION_CLICK,
-                        ctx.getString(R.string.player_seek_time),
-                        null,
-                    )
-                    setControllerShowTimeoutMs(CONTROLS_TIMEOUT_MS)
-                    // 顶栏与 Media3 控制栏保持同步显隐。
-                    setControllerAnimationEnabled(false)
-                    setShowPreviousButton(false)
-                    setShowNextButton(true)
+                PlayerView(ctx).also { playerView = it }.apply {
+                    useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setErrorMessageProvider { error ->
                         val message = when (error.errorCode) {
@@ -238,49 +202,14 @@ internal fun PlayerScreen(
                         }
                         Pair(error.errorCode, message)
                     }
-                    setControllerVisibilityListener(
-                        PlayerView.ControllerVisibilityListener { visibility ->
-                            state.onControlsVisibilityChanged(visibility == View.VISIBLE)
-                        },
-                    )
                 }
             },
             update = { view ->
                 if (view.player !== player) {
                     view.player = player
-                    if (player != null && state.useController) view.showController()
                 }
                 view.resizeMode = state.resizeMode.toMedia3ResizeMode()
                 view.setCustomErrorMessage(state.blockReason)
-
-                if (view.useController != state.useController) {
-                    view.useController = state.useController
-                }
-                if (!state.useController) {
-                    view.hideController()
-                }
-                if (lastRevealTick[0] != state.controllerRevealTick) {
-                    lastRevealTick[0] = state.controllerRevealTick
-                    if (state.useController && player != null) {
-                        view.showController()
-                    }
-                }
-
-                // 让控件避让系统栏和刘海，同时保持遮罩和画面铺满屏幕。
-                val controls = view.requireViewById<ViewGroup>(Media3UiR.id.exo_controller)
-                controls.clipToPadding = false
-                controls.setPadding(
-                    controlsInsets.getLeft(density, layoutDirection),
-                    controlsInsets.getTop(density),
-                    controlsInsets.getRight(density, layoutDirection),
-                    controlsInsets.getBottom(density),
-                )
-
-                val speedButton = view.requireViewById<Button>(R.id.player_speed)
-                val speedText = formatSpeed(playbackSpeed)
-                val speedDescription = view.resources.getString(R.string.player_speed, speedText)
-                if (speedButton.text != speedText) speedButton.text = speedText
-                if (speedButton.contentDescription != speedDescription) speedButton.contentDescription = speedDescription
             },
             onRelease = { view ->
                 view.player = null
@@ -289,13 +218,15 @@ internal fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        // 第 2 层：媒体内容叠加层（字幕位于视频之上、控件之下，后续弹幕同样落在这一层）。
         if (state.showSubtitles && session.activeSubtitleLines.isNotEmpty()) {
             val activeStyle = subtitleStyleState.activeProfile
             val bottomOffset = resolveSubtitleBottomPaddingDp(
                 position = activeStyle.position,
                 isLandscape = state.isLandscape,
-                controlsVisible = state.controlsVisible,
-                showResumeHint = state.showResumeHint,
+                controlsVisible = state.showBottomControls,
+                measuredBottomBarDp = measuredBottomBarDp,
+                showChapterChip = state.showChapterChip,
             ).dp
             SubtitleOverlay(
                 lines = session.activeSubtitleLines,
@@ -306,6 +237,17 @@ internal fun PlayerScreen(
             )
         }
 
+        // 第 3 层：播放控件与交互承接层。
+        if (state.canToggleControls) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(session) {
+                        detectTapGestures { session.toggleControls() }
+                    },
+            )
+        }
+
         if (state.showLoading) {
             CircularProgressIndicator(
                 color = Color.White,
@@ -313,7 +255,8 @@ internal fun PlayerScreen(
             )
         }
 
-        if (state.showTopBar) {
+        val visibleResumePositionMs = state.resumeHintPositionMs.takeIf { state.showResumeHint }
+        if (state.showTopBar || visibleResumePositionMs != null) {
             val activeVideo = session.activeVideo
             val topBarPartLabel = when {
                 session.isCollectionGroup -> "${session.activeEntry.badge} · ${session.activeGroup?.title.orEmpty()}"
@@ -330,31 +273,58 @@ internal fun PlayerScreen(
                     .align(Alignment.TopStart)
                     .fillMaxWidth(),
             ) {
-                TopBar(
-                    title = activeVideo.title,
-                    partLabel = topBarPartLabel,
-                    actionLabel = topBarActionLabel,
-                    insets = controlsInsets,
-                    isLandscape = state.isLandscape,
-                    compactBottom = state.showChapterChip,
-                    onAction = {
-                        val targetPanel = if (session.hasMultipleParts) PlaybackPanel.Parts else PlaybackPanel.Playlist
-                        state.openPanel(targetPanel)
-                    },
-                    onBack = exitPlayer,
-                    onMenu = { state.openPanel(PlaybackPanel.More) },
-                )
-                if (state.showChapterChip) {
-                    CurrentChapterChip(
-                        chapters = state.chapters,
-                        activeIndex = session.activeChapterIndex,
-                        onClick = { state.openPanel(PlaybackPanel.Chapters) },
+                if (state.showTopBar) {
+                    TopBar(
+                        title = activeVideo.title,
+                        partLabel = topBarPartLabel,
+                        actionLabel = topBarActionLabel,
+                        insets = controlsInsets,
+                        isLandscape = state.isLandscape,
+                        compactBottom = visibleResumePositionMs != null,
+                        onAction = {
+                            val targetPanel = if (session.hasMultipleParts) {
+                                PlaybackPanel.Parts
+                            } else {
+                                PlaybackPanel.Playlist
+                            }
+                            session.openPanel(targetPanel)
+                        },
+                        onBack = exitPlayer,
+                        onMenu = { session.openPanel(PlaybackPanel.More) },
+                    )
+                }
+                if (visibleResumePositionMs != null) {
+                    val resumeInsets = if (state.showTopBar) {
+                        controlsInsets.only(WindowInsetsSides.Horizontal)
+                    } else {
+                        controlsInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    }
+                    ResumeHintBar(
+                        positionMs = visibleResumePositionMs,
+                        onRestart = session::restartFromBeginning,
                         modifier = Modifier
-                            .windowInsetsPadding(controlsInsets.only(WindowInsetsSides.Horizontal))
-                            .padding(start = if (state.isLandscape) 20.dp else 16.dp, end = 16.dp),
+                            .windowInsetsPadding(resumeInsets)
+                            .padding(
+                                start = if (state.isLandscape) 20.dp else 16.dp,
+                                top = if (state.showTopBar) 0.dp else 12.dp,
+                                end = 16.dp,
+                            ),
                     )
                 }
             }
+        }
+
+        if (state.showBottomControls) {
+            PlayerBottomBar(
+                session = session,
+                insets = controlsInsets,
+                onContentHeightMeasured = { heightDp ->
+                    if (heightDp > 0 && measuredBottomBarDp != heightDp) {
+                        measuredBottomBarDp = heightDp
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         if (state.showSideControls) {
@@ -368,6 +338,7 @@ internal fun PlayerScreen(
                 onClick = screenshot@{
                     if (savingScreenshot || !state.showSideControls) return@screenshot
                     val view = playerView ?: return@screenshot
+                    session.keepControlsAlive()
                     savingScreenshot = true
                     // 先提交取帧请求，避免晚到的请求读到下一帧或拖动后的画面。
                     screenshotScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -390,18 +361,8 @@ internal fun PlayerScreen(
             ScreenLockButton(
                 locked = false,
                 insets = controlsInsets,
-                onClick = state::lock,
+                onClick = session::lock,
                 modifier = Modifier.align(Alignment.CenterEnd),
-            )
-        }
-
-        val visibleResumePositionMs = state.resumeHintPositionMs.takeIf { state.showResumeHint }
-        if (visibleResumePositionMs != null) {
-            ResumeHintBar(
-                positionMs = visibleResumePositionMs,
-                insets = controlsInsets,
-                onRestart = session::restartFromBeginning,
-                modifier = Modifier.align(Alignment.BottomStart),
             )
         }
 
@@ -417,7 +378,7 @@ internal fun PlayerScreen(
                     autoFocusClose = !isSeekPanel,
                     avoidIme = isSeekPanel,
                     scrollable = !isLazyListPanel,
-                    onDismiss = state::dismissPanel,
+                    onDismiss = session::dismissPanel,
                 ) {
                     PlaybackPanelContent(
                         panel = activePanel,
@@ -431,7 +392,7 @@ internal fun PlayerScreen(
         if (state.locked) {
             LockOverlay(
                 insets = controlsInsets,
-                onUnlock = state::unlock,
+                onUnlock = session::unlock,
             )
         }
     }
@@ -504,17 +465,14 @@ private fun TopBar(
 @Composable
 private fun ResumeHintBar(
     positionMs: Long,
-    insets: WindowInsets,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
-            .windowInsetsPadding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(start = 16.dp, bottom = 112.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0xCC202020))
-            .heightIn(min = 44.dp)
+            .heightIn(min = 40.dp)
             .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -536,59 +494,6 @@ private fun ResumeHintBar(
         ) {
             Text("从头播放", style = MaterialTheme.typography.bodySmall)
         }
-    }
-}
-
-@Composable
-private fun CurrentChapterChip(
-    chapters: List<VideoChapter>,
-    activeIndex: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val activeChapter = chapters.getOrNull(activeIndex)
-    val indexText = if (activeChapter != null) {
-        "${activeIndex + 1}/${chapters.size}"
-    } else {
-        "共 ${chapters.size} 章"
-    }
-    val titleText = activeChapter?.title ?: "查看章节"
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xCC202020))
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 38.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(PLAYER_ACCENT),
-        )
-        Text(
-            text = indexText,
-            color = Color.White.copy(alpha = 0.72f),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-        )
-        Text(
-            text = titleText,
-            color = Color.White,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 260.dp),
-        )
-        Text(
-            text = "▸",
-            color = Color.White.copy(alpha = 0.72f),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-        )
     }
 }
 

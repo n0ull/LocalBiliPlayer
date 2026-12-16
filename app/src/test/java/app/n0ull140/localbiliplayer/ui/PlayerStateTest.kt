@@ -27,7 +27,8 @@ class PlayerStateTest {
         assertTrue(state.showLoading)
         assertTrue(state.showTopBar)
         assertTrue(state.showSystemBars)
-        assertTrue(state.useController)
+        assertFalse(state.canToggleControls)
+        assertFalse(state.showBottomControls)
         assertFalse(state.showLockButton)
         assertFalse(state.locked)
         assertNull(state.panel)
@@ -40,14 +41,14 @@ class PlayerStateTest {
             initialResizeMode = ResizeMode.Fit,
             initialLandscape = true,
         )
-        val initialTick = landscapeState.controllerRevealTick
         landscapeState.onPlayerReadyChanged(true)
 
         assertFalse(landscapeState.showLoading)
         assertTrue(landscapeState.controlsVisible)
+        assertTrue(landscapeState.canToggleControls)
+        assertTrue(landscapeState.showBottomControls)
         assertTrue(landscapeState.showTopBar)
         assertTrue(landscapeState.showLockButton)
-        assertTrue(landscapeState.controllerRevealTick > initialTick)
 
         val portraitState = PlayerState(
             initialOrientation = ScreenOrientation.Portrait,
@@ -58,6 +59,7 @@ class PlayerStateTest {
 
         assertFalse(portraitState.showLoading)
         assertTrue(portraitState.controlsVisible)
+        assertTrue(portraitState.showBottomControls)
         assertTrue(portraitState.showTopBar)
         assertFalse(portraitState.showLockButton)
     }
@@ -82,14 +84,16 @@ class PlayerStateTest {
         state.lock()
 
         assertTrue(state.locked)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
+        assertFalse(state.showBottomControls)
         assertFalse(state.showTopBar)
         assertFalse(state.showSystemBars)
         assertFalse(state.showLockButton)
         assertFalse(state.controlsVisible)
 
-        // 锁定态下控制栏过期回调与打开面板均无效
-        state.onControlsVisibilityChanged(true)
+        // 锁定态下显隐切换与打开面板均无效
+        state.showControls()
+        state.toggleControls()
         state.openPanel(PlaybackPanel.More)
         assertFalse(state.controlsVisible)
         assertNull(state.panel)
@@ -104,11 +108,12 @@ class PlayerStateTest {
         state.onPlayerReadyChanged(true)
         assertTrue(state.showSideControls)
 
-        state.onControlsVisibilityChanged(false)
+        state.hideControls()
         assertFalse(state.showSideControls)
-        state.onControlsVisibilityChanged(true)
+        state.toggleControls()
+        assertTrue(state.showSideControls)
         state.lock()
-        state.onControlsVisibilityChanged(true)
+        state.showControls()
         assertFalse(state.showSideControls)
 
         state.unlock()
@@ -126,17 +131,16 @@ class PlayerStateTest {
             initialLandscape = true,
         )
         state.onPlayerReadyChanged(true)
-        val tickBeforeUnlock = state.controllerRevealTick
         state.lock()
         state.unlock()
 
         assertFalse(state.locked)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
+        assertTrue(state.showBottomControls)
         assertTrue(state.controlsVisible)
         assertTrue(state.showTopBar)
         assertTrue(state.showSystemBars)
         assertTrue(state.showLockButton)
-        assertTrue(state.controllerRevealTick > tickBeforeUnlock)
     }
 
     @Test
@@ -154,7 +158,7 @@ class PlayerStateTest {
 
         assertFalse(state.isLandscape)
         assertFalse(state.locked)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
         assertFalse(state.showLockButton)
     }
 
@@ -170,7 +174,8 @@ class PlayerStateTest {
 
         assertEquals(PlaybackPanel.Speed, state.panel)
         assertTrue(state.panelOpen)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
+        assertFalse(state.showBottomControls)
         assertFalse(state.controlsVisible)
         assertFalse(state.showTopBar)
         assertFalse(state.showLockButton)
@@ -451,12 +456,12 @@ class PlayerStateTest {
         state.openPanel(PlaybackPanel.SubtitleStyle)
         assertEquals(PlaybackPanel.SubtitleStyle, state.panel)
         assertTrue(state.showSubtitles)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
         assertFalse(state.showTopBar)
 
         assertTrue(state.handleBack())
         assertNull(state.panel)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
         assertTrue(state.showSubtitles)
     }
 
@@ -472,13 +477,13 @@ class PlayerStateTest {
         state.openPanel(PlaybackPanel.AudioTrack)
         assertEquals(PlaybackPanel.AudioTrack, state.panel)
         assertTrue(state.panelOpen)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
         assertFalse(state.showTopBar)
         assertTrue(state.showSystemBars)
 
         assertTrue(state.handleBack())
         assertNull(state.panel)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
         assertTrue(state.controlsVisible)
     }
 
@@ -494,13 +499,13 @@ class PlayerStateTest {
         state.openPanel(PlaybackPanel.Parts)
         assertEquals(PlaybackPanel.Parts, state.panel)
         assertTrue(state.panelOpen)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
         assertFalse(state.showTopBar)
         assertTrue(state.showSystemBars)
 
         assertTrue(state.handleBack())
         assertNull(state.panel)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
         assertTrue(state.controlsVisible)
     }
 
@@ -520,13 +525,13 @@ class PlayerStateTest {
         assertTrue(state.canSeek)
         state.openPanel(PlaybackPanel.Seek)
         assertEquals(PlaybackPanel.Seek, state.panel)
-        assertFalse(state.useController)
+        assertFalse(state.canToggleControls)
         assertFalse(state.showTopBar)
         assertTrue(state.showSystemBars)
 
         assertTrue(state.handleBack())
         assertNull(state.panel)
-        assertTrue(state.useController)
+        assertTrue(state.canToggleControls)
 
         state.lock()
         assertFalse(state.canSeek)
@@ -709,9 +714,9 @@ class PlayerStateTest {
         state.onChaptersLoaded(chapters)
         assertTrue(state.hasChapters)
         assertTrue(state.showChapterChip)
-        state.onControlsVisibilityChanged(false)
+        state.hideControls()
         assertFalse(state.showChapterChip)
-        state.onControlsVisibilityChanged(true)
+        state.showControls()
         assertTrue(state.showChapterChip)
 
         // 打开章节面板时隐藏胶囊，返回关闭后恢复

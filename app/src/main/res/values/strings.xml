@@ -76,6 +76,10 @@
     <string name="library_video_deleted_parts_removed">已移除 %1$d 个已删除的分 P</string>
     <string name="library_video_deleted_kept">视频已删除，已保留在缓存列表中</string>
     <string name="player_play_description">播放</string>
+    <string name="player_pause_description">暂停</string>
+    <string name="player_rewind_description">快退 %1$d 秒</string>
+    <string name="player_forward_description">快进 %1$d 秒</string>
+    <string name="player_next_description">下一集</string>
     <string name="player_media_settings_description">媒体设置</string>
     <string name="player_speed">倍速 %1$s</string>
     <string name="player_seek_time">跳转时间</string>

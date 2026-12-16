@@ -485,6 +485,43 @@ class PlayerControllerTest {
         assertEquals("默认音轨", AudioTracksState(canSelect = true).summary)
     }
 
+    @Test
+    fun transportControlsTogglePlayPauseAndDelegateSeekActions() {
+        val fake = FakePlayer(
+            playbackState = Player.STATE_READY,
+            currentPosition = 30_000L,
+            duration = 120_000L,
+            isPlaying = true,
+            playWhenReady = true,
+        )
+        val controller = PlayerController(connectPlayer = { fake.proxy })
+        controller.attachPlayer(fake.proxy)
+
+        assertFalse(controller.shouldShowPlayButton.value)
+        controller.togglePlayPause()
+        assertFalse(fake.playWhenReady)
+        assertTrue(controller.shouldShowPlayButton.value)
+
+        controller.togglePlayPause()
+        assertTrue(fake.playWhenReady)
+        assertFalse(controller.shouldShowPlayButton.value)
+
+        // 播放结束态点播放会回到片头并恢复播放
+        fake.playbackState = Player.STATE_ENDED
+        fake.dispatchPlaybackStateChanged(Player.STATE_ENDED)
+        assertTrue(controller.shouldShowPlayButton.value)
+        controller.togglePlayPause()
+        assertEquals(0L, fake.currentPosition)
+        assertTrue(fake.playWhenReady)
+
+        controller.seekBack()
+        assertEquals(1, fake.seekBackCalls)
+        controller.seekForward()
+        assertEquals(1, fake.seekForwardCalls)
+        assertEquals(5_000L, controller.seekBackIncrementMs())
+        assertEquals(15_000L, controller.seekForwardIncrementMs())
+    }
+
     private class FakePlayer(
         var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT,
         var repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -496,6 +533,8 @@ class PlayerControllerTest {
         var playerError: PlaybackException? = null,
     ) {
         var released: Boolean = false
+        var seekBackCalls: Int = 0
+        var seekForwardCalls: Int = 0
         val listeners = mutableListOf<Player.Listener>()
 
         val proxy: Player = Proxy.newProxyInstance(
@@ -523,9 +562,46 @@ class PlayerControllerTest {
                 }
                 "getPlaybackState" -> playbackState
                 "getCurrentPosition" -> currentPosition
+                "getBufferedPosition" -> currentPosition
+                "getSeekBackIncrement" -> 5_000L
+                "getSeekForwardIncrement" -> 15_000L
                 "getDuration" -> duration
                 "isPlaying" -> isPlaying
                 "getPlayWhenReady" -> playWhenReady
+                "play" -> {
+                    playWhenReady = true
+                    if (playbackState == Player.STATE_ENDED) {
+                        playbackState = Player.STATE_READY
+                    }
+                    val nextPlaying = playbackState == Player.STATE_READY && playerError == null
+                    if (isPlaying != nextPlaying) {
+                        isPlaying = nextPlaying
+                        listeners.toList().forEach { it.onIsPlayingChanged(nextPlaying) }
+                    }
+                    Unit
+                }
+                "pause" -> {
+                    playWhenReady = false
+                    if (isPlaying) {
+                        isPlaying = false
+                        listeners.toList().forEach { it.onIsPlayingChanged(false) }
+                    }
+                    Unit
+                }
+                "seekBack" -> {
+                    seekBackCalls++
+                    Unit
+                }
+                "seekForward" -> {
+                    seekForwardCalls++
+                    Unit
+                }
+                "seekToDefaultPosition" -> {
+                    currentPosition = 0L
+                    Unit
+                }
+                "hasNextMediaItem" -> false
+                "seekToNext" -> Unit
                 "setPlayWhenReady" -> {
                     playWhenReady = args[0] as Boolean
                     val nextPlaying = playbackState == Player.STATE_READY && playerError == null && playWhenReady

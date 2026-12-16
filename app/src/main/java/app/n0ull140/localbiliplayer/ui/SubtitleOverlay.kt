@@ -41,18 +41,34 @@ internal fun subtitleBaseBottomPaddingDp(position: SubtitlePosition, isLandscape
     SubtitlePosition.High -> if (isLandscape) 72 else 100
 }
 
+internal const val SUBTITLE_CONTROLS_GAP_DP = 8
+internal const val DEFAULT_BOTTOM_BAR_HEIGHT_DP = 88
+internal const val DEFAULT_PORTRAIT_CHAPTER_ROW_DP = 36
+
+internal fun defaultBottomBarFallbackDp(
+    isLandscape: Boolean,
+    showChapterChip: Boolean,
+): Int = if (!isLandscape && showChapterChip) {
+    DEFAULT_BOTTOM_BAR_HEIGHT_DP + DEFAULT_PORTRAIT_CHAPTER_ROW_DP
+} else {
+    DEFAULT_BOTTOM_BAR_HEIGHT_DP
+}
+
 internal fun resolveSubtitleBottomPaddingDp(
     position: SubtitlePosition,
     isLandscape: Boolean,
     controlsVisible: Boolean,
-    showResumeHint: Boolean,
+    measuredBottomBarDp: Int,
+    showChapterChip: Boolean = false,
 ): Int {
-    val avoidance = when {
-        showResumeHint -> 164
-        controlsVisible -> 112
-        else -> 0
+    val base = subtitleBaseBottomPaddingDp(position, isLandscape)
+    if (!controlsVisible) return base
+    val effectiveBarDp = if (measuredBottomBarDp > 0) {
+        measuredBottomBarDp
+    } else {
+        defaultBottomBarFallbackDp(isLandscape, showChapterChip)
     }
-    return maxOf(subtitleBaseBottomPaddingDp(position, isLandscape), avoidance)
+    return maxOf(base, effectiveBarDp + SUBTITLE_CONTROLS_GAP_DP)
 }
 
 internal fun previewSubtitleBottomPaddingDp(position: SubtitlePosition): Int = when (position) {

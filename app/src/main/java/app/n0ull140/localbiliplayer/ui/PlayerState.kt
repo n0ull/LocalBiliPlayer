@@ -1,7 +1,6 @@
 package app.n0ull140.localbiliplayer.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.n0ull140.localbiliplayer.model.SubtitleCue
@@ -54,8 +53,6 @@ internal class PlayerState(
         private set
     var hasPlayerError by mutableStateOf(false)
         private set
-    var controllerRevealTick by mutableIntStateOf(0)
-        private set
     var resumeHintPositionMs by mutableStateOf<Long?>(null)
         private set
     var subtitles by mutableStateOf<List<SubtitleTrack>>(emptyList())
@@ -67,7 +64,7 @@ internal class PlayerState(
     var chapters by mutableStateOf<List<VideoChapter>>(emptyList())
         private set
 
-    private val hasPlaybackError: Boolean get() = blockReason != null || hasPlayerError
+    val hasPlaybackError: Boolean get() = blockReason != null || hasPlayerError
     val panelOpen: Boolean get() = panel != null
     val nextOrientation: ScreenOrientation
         get() = if (orientation == ScreenOrientation.Portrait) {
@@ -76,10 +73,11 @@ internal class PlayerState(
             ScreenOrientation.Portrait
         }
     val canFlipLandscapeSide: Boolean get() = orientation == ScreenOrientation.Landscape
-    val useController: Boolean get() = !locked && !panelOpen
+    val canToggleControls: Boolean get() = !locked && !panelOpen && isPlayerReady && !hasPlaybackError
     val showSystemBars: Boolean get() = !locked && (!isPlayerReady || hasPlaybackError || controlsVisible || panelOpen)
     val showTopBar: Boolean get() = !locked && !panelOpen && (!isPlayerReady || hasPlaybackError || controlsVisible)
-    val showSideControls: Boolean get() = useController && controlsVisible && isPlayerReady && !hasPlaybackError
+    val showBottomControls: Boolean get() = canToggleControls && controlsVisible
+    val showSideControls: Boolean get() = showBottomControls
     val showLockButton: Boolean get() = isLandscape && showSideControls
     val showLoading: Boolean get() = !isPlayerReady && !hasPlaybackError
     val showResumeHint: Boolean get() = !locked && !panelOpen && !hasPlaybackError && resumeHintPositionMs != null
@@ -89,7 +87,7 @@ internal class PlayerState(
     val subtitleSummary: String get() = activeSubtitleTrack?.label ?: "关闭"
     val showSubtitles: Boolean get() = activeSubtitleTrack != null && !hasPlaybackError
     val hasChapters: Boolean get() = chapters.isNotEmpty()
-    val showChapterChip: Boolean get() = showSideControls && hasChapters
+    val showChapterChip: Boolean get() = showBottomControls && hasChapters
     val canSeek: Boolean get() = isPlayerReady && !hasPlaybackError && !locked
 
     fun onConfigurationChanged(landscape: Boolean) {
@@ -125,15 +123,25 @@ internal class PlayerState(
         if (isPlayerReady == ready) return
         isPlayerReady = ready
         if (ready) {
-            if (useController) revealControls()
+            if (!locked && !panelOpen) revealControls()
         } else {
             controlsVisible = false
             locked = false
         }
     }
 
-    fun onControlsVisibilityChanged(visible: Boolean) {
-        controlsVisible = visible && useController
+    fun toggleControls() {
+        if (!canToggleControls) return
+        controlsVisible = !controlsVisible
+    }
+
+    fun showControls() {
+        if (!canToggleControls) return
+        controlsVisible = true
+    }
+
+    fun hideControls() {
+        controlsVisible = false
     }
 
     fun onSubtitlesLoaded(tracks: List<SubtitleTrack>) {
@@ -235,10 +243,9 @@ internal class PlayerState(
     }
 
     private fun revealControls() {
-        if (isPlayerReady) {
+        if (isPlayerReady && !hasPlaybackError) {
             controlsVisible = true
         }
-        controllerRevealTick++
     }
 }
 
@@ -277,8 +284,9 @@ internal fun formatTimestamp(ms: Long): String {
 
 internal val PLAYBACK_SPEEDS = listOf(3f, 2f, 1.5f, 1.25f, 1f, 0.75f, 0.5f, 0.25f)
 
-internal const val CONTROLS_TIMEOUT_MS = 3500
+internal const val CONTROLS_TIMEOUT_MS = 3_500L
 internal const val RESUME_HINT_DURATION_MS = 4_500L
+internal const val TIMELINE_POLL_INTERVAL_MS = 250L
 internal const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
 internal const val SUBTITLE_POLL_INTERVAL_MS = 100L
 internal const val CHAPTER_POLL_INTERVAL_MS = 500L

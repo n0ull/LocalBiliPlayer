@@ -653,6 +653,15 @@ class PlayerControllerPlayTest {
                 "getDuration" -> duration
                 "getPlaybackState" -> playbackState
                 "getCurrentPosition" -> currentPosition
+                "getBufferedPosition" -> currentPosition
+                "getSeekBackIncrement" -> 5_000L
+                "getSeekForwardIncrement" -> 15_000L
+                "hasNextMediaItem" -> when {
+                    mediaItems.isEmpty() -> false
+                    repeatMode == Player.REPEAT_MODE_ALL -> true
+                    else -> currentMediaItemIndex + 1 < mediaItems.size
+                }
+                "seekToNext", "seekBack", "seekForward", "seekToDefaultPosition", "play", "pause" -> Unit
                 "getMaxSeekToPreviousPosition" -> 3_000L
                 "getMediaItemCount" -> mediaItems.size
                 "getCurrentMediaItemIndex" -> currentMediaItemIndex
