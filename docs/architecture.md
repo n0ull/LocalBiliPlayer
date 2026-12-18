@@ -68,6 +68,8 @@ download/<aid>/c_<cid>/
   - **`ScanResultStore` JSON 解析分叉（`#24`）**：仍使用 `org.json`（因而测试留在 `androidTest`），与其余共用 `SimpleJsonReader` 的存储模块略有分叉，暂不单独重写。
   - 播放页内各开关按各自权威来源存放（`PlayerState`、`PlayerController`、`PlayerSession`），无共享可变状态时不强行合并为大一统配置容器，写回 `PlayerSettings` 的四项双向设置统一由 `PlayerSession` 负责。
   - **`ListState.resolveVideoOpen` 批量预检无界并发**：点击已被外部删除的多 P / 合集主卡片（且设为自动移除）时，会并发对整组所有条目无上限扇出 `checkPlayability`。该路径低频触发，暂不提前改；后续若遇到大合集整组失效卡顿，应由 `CacheRepository` 在 `cache` 内部提供有界并发的批量预检能力，而非让 `ui` 层跨包复用 `SafCacheSource` 调度器。
+  - **`MediaSession` 通知栏封面未限解码尺寸**：`PlaybackService` 将原始 `coverUri` 交给 `MediaMetadata.artworkUri`，由 Media3 默认 `DataSourceBitmapLoader` 按原图解码；与 Coil 列表封面并列为全仓另一处封面解码入口，后续可按需配置 `maxBitmapSize` 保持封面内存管控一致。
+  - **`LocalBiliPlayerAppTest` 断言缺陷**：当前测试直接引用生产常量 `COVER_MEMORY_CACHE_MAX_BYTES` 自证上限，并断言 `applicationContext is LocalBiliPlayerApp` 绑死了内部结构；后续改动时应改为字面量断言并将常量收紧为 `private`。
 
 **以后再做（当前未实现）**
 
