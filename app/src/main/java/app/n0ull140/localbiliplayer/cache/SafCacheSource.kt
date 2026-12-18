@@ -26,7 +26,7 @@ class SafCacheSource(
         val rootId = DocumentsContract.getDocumentId(root.uri)
         listChildren(rootId)
             .filter { it.isDirectory }
-            .map { aidDir -> async(Dispatchers.IO) { parseAid(aidDir) } }
+            .map { aidDir -> async(SCAN_DISPATCHER) { parseAid(aidDir) } }
             .awaitAll()
             .flatten()
     }
@@ -102,6 +102,9 @@ class SafCacheSource(
     private data class DirectoryEntry(val id: String, val name: String, val isDirectory: Boolean)
 
     private companion object {
+        // Android 进程默认 Binder 线程池约 15 线程；限制并发度避免数百目录同时打满 64 条 IO 线程、造成 CursorWindow 内存尖峰与 Binder 拥堵。
+        const val SCAN_PARALLELISM = 6
+        val SCAN_DISPATCHER = Dispatchers.IO.limitedParallelism(SCAN_PARALLELISM)
         val CHILD_COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
         const val ENTRY_JSON = "entry.json"
         const val INDEX_JSON = "index.json"
