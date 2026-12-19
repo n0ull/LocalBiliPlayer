@@ -36,6 +36,7 @@ ui (Compose 页面与状态)
    - **授权与扫描**：在设置的验证页通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标、以有界并发扫描目录，避免打满 Binder 线程池；扫描只解析 `entry.json`，故意不读 `index.json`，省掉几百次额外文件读取。
    - **快照**：扫描结果由 `CacheRepository` 交给私有 `scan_result.json`（`ScanResultStore`）持久化。SAF 遍历几百个目录要十多秒，所以首页启动直接读快照，重新扫描交给用户手动触发；完成后在首页用 Snackbar 提示更新结果。
    - **合集归组**：不自动批量联网。用户长按首页卡片，或在播放页更多菜单点「整合所属合集」，`CacheRepository.integrateCollectionFor` 才单次请求 B 站公开详情接口（`/x/web-interface/view?aid=<aid>`）解析 `ugc_season` 有序列表；`CollectionStore` 写入独立的 `collections.json`，与 `scan_result.json` 分离，刷新缓存时按合集离线归组且不丢记录。
+   - **长按快捷筛选**：长按首页卡片的弹窗同时提供「按该 UP 主筛选」，`ListState.filterByOwner` 只保留该 UP 主条件并清空画质、时长、横竖屏；之后仍可在筛选弹窗里继续叠加其他条件。
    - **合集展示**：本地命中不少于 2 条不同 `aid`（阈值在 `ui/LibraryGroup.kt`，即 `MIN_COLLECTION_LOCAL_HITS`）时，首页和播放页按合集顺序单层展平，嵌套的多 P 标 `E·P`；不足时退回普通卡片，但保留合集记录，等之后下载更多同合集视频再自动归组。设置页「合集记录」可查看、逐个解散或全部清除。
 2. **播放前再查可用性与 DRM**
    - **扫描阶段**：故意不读 `index.json`，列表条目先默认视作可播，省掉几百次文件读取。
@@ -119,4 +120,4 @@ download/<aid>/c_<cid>/
 | 扫描、快照、DRM 预检 | `EntryJsonAndScanStoreTest`（androidTest） |
 | 播放器、队列、耳机 | `PlayerControllerTest`（test）、`PlayerControllerPlayTest`、`PlayerSessionTest`（androidTest） |
 | 字幕、章节、合集 | `BiliSubtitleParserTest`、`BiliChapterAndStoreTest`、`BiliCollectionAndStoreTest`（test） |
-| UI 分组、排序、筛选 | `LibraryGroupTest`（test）、`LibrarySortTest`、`LibraryFilterTest`（androidTest） |
+| UI 分组、排序、筛选 | `LibraryGroupTest`（test）、`LibrarySortTest`、`LibraryFilterTest`、`ListStateFilterTest`（androidTest） |

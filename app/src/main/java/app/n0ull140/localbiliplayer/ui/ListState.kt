@@ -155,6 +155,15 @@ internal class ListState internal constructor(
         scrollState.requestScrollToItem(0)
     }
 
+    /**
+     * 长按卡片快捷筛选：只保留该 UP 主的视频，清空画质、时长和横竖屏条件。
+     * 之后仍可继续叠加其他筛选条件。
+     */
+    fun filterByOwner(ownerName: String) {
+        if (ownerName.isBlank()) return
+        applyFilter(LibraryFilter(ownerName = ownerName))
+    }
+
     fun applySort(next: LibrarySort) {
         if (sort == next) return
         sort = next
