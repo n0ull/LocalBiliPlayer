@@ -249,6 +249,7 @@ internal class PlayerSession internal constructor(
     private var chapterPollJob: Job? = null
     private var timelinePollJob: Job? = null
     private var controlsHideJob: Job? = null
+    private var unlockButtonHideJob: Job? = null
     private var resumeHintJob: Job? = null
     private var collectionJob: Job? = null
     private var chapterJob: Job? = null
@@ -274,6 +275,7 @@ internal class PlayerSession internal constructor(
 
     fun onConfigurationChanged(landscape: Boolean) {
         ui.onConfigurationChanged(landscape)
+        syncUnlockButtonAutoHide()
     }
 
     fun checkpointBeforeExit() {
@@ -354,12 +356,20 @@ internal class PlayerSession internal constructor(
         dismissResumeHint()
         ui.lock()
         syncControlsLifecycle()
+        syncUnlockButtonAutoHide()
     }
 
     fun unlock() {
         if (closed) return
         ui.unlock()
         syncControlsLifecycle()
+        cancelUnlockButtonAutoHide()
+    }
+
+    fun revealUnlockButton() {
+        if (closed || !ui.locked) return
+        ui.revealUnlockButton()
+        syncUnlockButtonAutoHide()
     }
 
     fun toggleOrientation() {
@@ -555,12 +565,14 @@ internal class PlayerSession internal constructor(
             controller.player.collect { player ->
                 ui.onPlayerReadyChanged(player != null)
                 syncControlsLifecycle()
+                syncUnlockButtonAutoHide()
             }
         }
         observerJobs += scope.launch {
             controller.hasPlayerError.collect { hasError ->
                 ui.onPlayerErrorChanged(hasError)
                 syncControlsLifecycle()
+                syncUnlockButtonAutoHide()
             }
         }
         observerJobs += scope.launch {
@@ -598,6 +610,7 @@ internal class PlayerSession internal constructor(
         ui.onBlockReasonResolved(problem)
         if (problem != null) {
             syncControlsLifecycle()
+            cancelUnlockButtonAutoHide()
             return
         }
         val resumePositionMs = resolveAutoResumeMs(initialVideo)
@@ -762,6 +775,20 @@ internal class PlayerSession internal constructor(
         }
     }
 
+    private fun syncUnlockButtonAutoHide() {
+        cancelUnlockButtonAutoHide()
+        if (closed || !ui.showUnlockButton) return
+        unlockButtonHideJob = scope.launch {
+            delay(controlsTimeoutMs.milliseconds)
+            ui.hideUnlockButton()
+        }
+    }
+
+    private fun cancelUnlockButtonAutoHide() {
+        unlockButtonHideJob?.cancel()
+        unlockButtonHideJob = null
+    }
+
     private fun showResumeHint(positionMs: Long) {
         ui.showResumeHint(positionMs)
         resumeHintJob?.cancel()
@@ -832,6 +859,7 @@ internal class PlayerSession internal constructor(
         chapterPollJob?.cancel()
         timelinePollJob?.cancel()
         controlsHideJob?.cancel()
+        unlockButtonHideJob?.cancel()
         resumeHintJob?.cancel()
         collectionJob?.cancel()
         chapterJob?.cancel()

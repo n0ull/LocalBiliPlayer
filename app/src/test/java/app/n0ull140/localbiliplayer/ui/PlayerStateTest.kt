@@ -84,6 +84,7 @@ class PlayerStateTest {
         state.lock()
 
         assertTrue(state.locked)
+        assertTrue(state.showUnlockButton)
         assertFalse(state.canToggleControls)
         assertFalse(state.showBottomControls)
         assertFalse(state.showTopBar)
@@ -135,12 +136,41 @@ class PlayerStateTest {
         state.unlock()
 
         assertFalse(state.locked)
+        assertFalse(state.showUnlockButton)
         assertTrue(state.canToggleControls)
         assertTrue(state.showBottomControls)
         assertTrue(state.controlsVisible)
         assertTrue(state.showTopBar)
         assertTrue(state.showSystemBars)
         assertTrue(state.showLockButton)
+    }
+
+    @Test
+    fun unlockButtonStartsVisibleWhenLockedAndCanBeRevealedAfterHiding() {
+        val state = PlayerState(
+            initialOrientation = ScreenOrientation.Landscape,
+            initialResizeMode = ResizeMode.Fit,
+            initialLandscape = true,
+        )
+        state.onPlayerReadyChanged(true)
+        state.lock()
+        assertTrue(state.showUnlockButton)
+
+        state.hideUnlockButton()
+        assertFalse(state.showUnlockButton)
+
+        state.revealUnlockButton()
+        assertTrue(state.showUnlockButton)
+
+        // 未锁定时显隐请求无效
+        state.unlock()
+        state.revealUnlockButton()
+        assertFalse(state.showUnlockButton)
+
+        // 播放实例丢失时锁定态与解锁按钮一起复位
+        state.lock()
+        state.onPlayerReadyChanged(false)
+        assertFalse(state.showUnlockButton)
     }
 
     @Test
@@ -158,6 +188,7 @@ class PlayerStateTest {
 
         assertFalse(state.isLandscape)
         assertFalse(state.locked)
+        assertFalse(state.showUnlockButton)
         assertTrue(state.canToggleControls)
         assertFalse(state.showLockButton)
     }
