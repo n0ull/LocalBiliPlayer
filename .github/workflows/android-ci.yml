@@ -1,11 +1,17 @@
 name: Android CI
 
 on:
+  # 功能分支 push 与 PR 重复；tag 已由 main 上的 CI 覆盖，不单独触发。
   pull_request:
   push:
+    branches: [main]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
