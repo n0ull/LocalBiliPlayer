@@ -609,6 +609,24 @@ class PlayerControllerPlayTest {
         var released: Boolean = false
         val listeners = mutableListOf<Player.Listener>()
 
+        private fun currentIsPlaying(): Boolean =
+            playWhenReady && playbackState == Player.STATE_READY && playerError == null
+
+        private fun updatePlayWhenReady(next: Boolean) {
+            val wasReady = playWhenReady
+            val wasPlaying = currentIsPlaying()
+            playWhenReady = next
+            val nowPlaying = currentIsPlaying()
+            listeners.toList().forEach {
+                if (wasReady != next) {
+                    it.onPlayWhenReadyChanged(next, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                }
+                if (wasPlaying != nowPlaying) {
+                    it.onIsPlayingChanged(nowPlaying)
+                }
+            }
+        }
+
         val proxy: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,
             arrayOf(Player::class.java),
@@ -632,10 +650,10 @@ class PlayerControllerPlayTest {
                     listeners -= args[0] as Player.Listener
                     Unit
                 }
-                "isPlaying" -> playWhenReady && playbackState == Player.STATE_READY && playerError == null
+                "isPlaying" -> currentIsPlaying()
                 "getPlayWhenReady" -> playWhenReady
                 "setPlayWhenReady" -> {
-                    playWhenReady = args[0] as Boolean
+                    updatePlayWhenReady(args[0] as Boolean)
                     Unit
                 }
                 "getPlayerError" -> playerError
@@ -661,7 +679,15 @@ class PlayerControllerPlayTest {
                     repeatMode == Player.REPEAT_MODE_ALL -> true
                     else -> currentMediaItemIndex + 1 < mediaItems.size
                 }
-                "seekToNext", "seekBack", "seekForward", "seekToDefaultPosition", "play", "pause" -> Unit
+                "play" -> {
+                    updatePlayWhenReady(true)
+                    Unit
+                }
+                "pause" -> {
+                    updatePlayWhenReady(false)
+                    Unit
+                }
+                "seekToNext", "seekBack", "seekForward", "seekToDefaultPosition" -> Unit
                 "getMaxSeekToPreviousPosition" -> 3_000L
                 "getMediaItemCount" -> mediaItems.size
                 "getCurrentMediaItemIndex" -> currentMediaItemIndex
@@ -705,11 +731,23 @@ class PlayerControllerPlayTest {
                     Unit
                 }
                 "seekTo" -> {
+                    val oldIndex = currentMediaItemIndex
+                    val oldPosition = currentPosition
+                    val newIndex: Int
+                    val newPosition: Long
                     if (args.size == 2) {
-                        currentMediaItemIndex = args[0] as Int
-                        currentPosition = args[1] as Long
+                        newIndex = args[0] as Int
+                        newPosition = args[1] as Long
                     } else {
-                        currentPosition = args[0] as Long
+                        newIndex = oldIndex
+                        newPosition = args[0] as Long
+                    }
+                    currentMediaItemIndex = newIndex
+                    currentPosition = newPosition
+                    val oldInfo = Player.PositionInfo(null, oldIndex, null, null, oldIndex, oldPosition, oldPosition, 0, 0)
+                    val newInfo = Player.PositionInfo(null, newIndex, null, null, newIndex, newPosition, newPosition, 0, 0)
+                    listeners.toList().forEach {
+                        it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
                     }
                     Unit
                 }

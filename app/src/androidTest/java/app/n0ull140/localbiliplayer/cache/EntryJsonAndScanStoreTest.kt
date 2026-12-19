@@ -5,7 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.n0ull140.localbiliplayer.model.VideoItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,40 +12,6 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class EntryJsonAndScanStoreTest {
-
-    @Test
-    fun parseEntryReadsTrimmedPartTitleAndHandlesMissingOrNullPart() {
-        val withPart =
-            """
-            {
-              "title": "主标题",
-              "owner_name": "UP",
-              "total_time_milli": 120000,
-              "quality_pithy_description": "1080P",
-              "time_create_stamp": 999,
-              "page_data": {"width": 1920, "height": 1080, "page": 16, "part": "  【附录】影院  "}
-            }
-            """.trimIndent()
-        val parsed = EntryJsonParser.parseEntry(withPart)
-        assertNotNull(parsed)
-        parsed!!
-        assertEquals(16, parsed.pageIndex)
-        assertEquals("【附录】影院", parsed.partTitle)
-
-        val withNullPart =
-            """
-            {
-              "title": "主标题",
-              "page_data": {"page": 2, "part": null}
-            }
-            """.trimIndent()
-        val parsedNull = EntryJsonParser.parseEntry(withNullPart)!!
-        assertEquals(2, parsedNull.pageIndex)
-        assertEquals("", parsedNull.partTitle)
-
-        val omittedPart = """{"title": "主标题", "page_data": {"page": 1}}"""
-        assertEquals("", EntryJsonParser.parseEntry(omittedPart)!!.partTitle)
-    }
 
     @Test
     fun scanResultStoreInvalidatesLegacyV2SnapshotsAndRoundTripsV3Fields() {

@@ -230,13 +230,18 @@ class PlayerSessionTest {
     fun fetchChaptersGuardsStaleResultAfterVideoSwitchAndClearChaptersUpdatesState() = runBlocking {
         val v1 = video(aid = "a_1", cid = "c_1")
         val v2 = video(aid = "a_2", cid = "c_2")
-        val gate = CompletableDeferred<ChapterSyncResult>()
+        val v1Gate = CompletableDeferred<ChapterSyncResult>()
+        val v2Result: ChapterSyncResult = ChapterSyncResult.Updated(
+            listOf(VideoChapter(0L, 40_000L, "当前视频章节")),
+        )
         val stub = FakeSessionPlayer()
         val clearedVideos = mutableListOf<VideoItem>()
         val session = createSession(
             initialVideo = v1,
             initialQueue = listOf(v1, v2),
-            syncChapters = { gate.await() },
+            syncChapters = { target ->
+                if (target == v1) v1Gate.await() else v2Result
+            },
             clearChapters = { clearedVideos += it },
             scope = this,
             player = stub,
@@ -251,13 +256,17 @@ class PlayerSessionTest {
             session.awaitIdle(includeChapters = false)
             assertEquals(v2, session.activeVideo)
 
-            gate.complete(ChapterSyncResult.Updated(listOf(VideoChapter(0L, 30_000L, "旧视频章节"))))
+            v1Gate.complete(ChapterSyncResult.Updated(listOf(VideoChapter(0L, 30_000L, "旧视频章节"))))
             session.awaitIdle()
             assertTrue(session.ui.chapters.isEmpty())
 
-            // 在 v2 上直接加载章节后再清除
-            session.ui.onChaptersLoaded(listOf(VideoChapter(0L, 40_000L, "当前视频章节")))
-            assertEquals(1, session.ui.chapters.size)
+            // 在 v2 上通过 fetchChapters 加载章节后再清除
+            session.fetchChapters()
+            session.awaitIdle()
+            assertEquals(
+                listOf(VideoChapter(0L, 40_000L, "当前视频章节")),
+                session.ui.chapters,
+            )
             session.clearChapters()
             session.awaitIdle()
             assertEquals(listOf(v2), clearedVideos)
@@ -632,11 +641,23 @@ class PlayerSessionTest {
                     Unit
                 }
                 "seekTo" -> {
+                    val oldIndex = currentMediaItemIndex
+                    val oldPosition = currentPosition
+                    val newIndex: Int
+                    val newPosition: Long
                     if (args.size == 2) {
-                        currentMediaItemIndex = args[0] as Int
-                        currentPosition = args[1] as Long
+                        newIndex = args[0] as Int
+                        newPosition = args[1] as Long
                     } else {
-                        currentPosition = args[0] as Long
+                        newIndex = oldIndex
+                        newPosition = args[0] as Long
+                    }
+                    currentMediaItemIndex = newIndex
+                    currentPosition = newPosition
+                    val oldInfo = Player.PositionInfo(null, oldIndex, null, null, oldIndex, oldPosition, oldPosition, 0, 0)
+                    val newInfo = Player.PositionInfo(null, newIndex, null, null, newIndex, newPosition, newPosition, 0, 0)
+                    listeners.toList().forEach {
+                        it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
                     }
                     Unit
                 }

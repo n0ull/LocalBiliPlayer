@@ -86,6 +86,10 @@ class EntryJsonParserTest {
         assertEquals(0, minimal.width)
         assertEquals(0, minimal.height)
 
+        val omittedPart = EntryJsonParser.parseEntry("""{"title": "主标题", "page_data": {"page": 2}}""")!!
+        assertEquals(2, omittedPart.pageIndex)
+        assertEquals("", omittedPart.partTitle)
+
         assertNull(EntryJsonParser.parseEntry("{not-json"))
         assertNull(EntryJsonParser.parseEntry("[1, 2, 3]"))
     }

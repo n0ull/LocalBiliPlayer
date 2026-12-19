@@ -257,6 +257,30 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun hasNextItemRequiresSeekToNextCommandAndNextMediaItem() {
+        val controller = PlayerController(connectPlayer = { error("unused") })
+        val fake = FakePlayer()
+        controller.attachPlayer(fake.proxy)
+        assertFalse(controller.hasNextItem.value)
+
+        fake.availableCommands = setOf(Player.COMMAND_SEEK_TO_NEXT)
+        fake.hasNextMediaItem = true
+        controller.attachPlayer(fake.proxy)
+        assertTrue(controller.hasNextItem.value)
+    }
+
+    @Test
+    fun bufferedPositionMsUsesPlayerBufferedPosition() {
+        val controller = PlayerController(connectPlayer = { error("unused") })
+        assertEquals(0L, controller.bufferedPositionMs())
+
+        val fake = FakePlayer(currentPosition = 30_000L)
+        fake.bufferedPosition = 60_000L
+        controller.attachPlayer(fake.proxy)
+        assertEquals(60_000L, controller.bufferedPositionMs())
+    }
+
+    @Test
     fun seekToPreservesPlayWhenReadyAndClampsBounds() {
         val controller = PlayerController(connectPlayer = { error("unused") })
         assertFalse(controller.seekTo(10_000L))
@@ -536,6 +560,28 @@ class PlayerControllerTest {
         var seekBackCalls: Int = 0
         var seekForwardCalls: Int = 0
         val listeners = mutableListOf<Player.Listener>()
+        var availableCommands: Set<Int> = emptySet()
+        var bufferedPosition: Long? = null
+        var hasNextMediaItem: Boolean = false
+
+        private fun currentIsPlaying(): Boolean =
+            playWhenReady && playbackState == Player.STATE_READY && playerError == null
+
+        private fun updatePlayWhenReady(next: Boolean) {
+            val wasReady = playWhenReady
+            val wasPlaying = isPlaying
+            playWhenReady = next
+            val nowPlaying = currentIsPlaying()
+            isPlaying = nowPlaying
+            listeners.toList().forEach {
+                if (wasReady != next) {
+                    it.onPlayWhenReadyChanged(next, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                }
+                if (wasPlaying != nowPlaying) {
+                    it.onIsPlayingChanged(nowPlaying)
+                }
+            }
+        }
 
         val proxy: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,
@@ -562,30 +608,22 @@ class PlayerControllerTest {
                 }
                 "getPlaybackState" -> playbackState
                 "getCurrentPosition" -> currentPosition
-                "getBufferedPosition" -> currentPosition
+                "getBufferedPosition" -> bufferedPosition ?: currentPosition
                 "getSeekBackIncrement" -> 5_000L
                 "getSeekForwardIncrement" -> 15_000L
                 "getDuration" -> duration
                 "isPlaying" -> isPlaying
                 "getPlayWhenReady" -> playWhenReady
                 "play" -> {
-                    playWhenReady = true
                     if (playbackState == Player.STATE_ENDED) {
                         playbackState = Player.STATE_READY
+                        listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_READY) }
                     }
-                    val nextPlaying = playbackState == Player.STATE_READY && playerError == null
-                    if (isPlaying != nextPlaying) {
-                        isPlaying = nextPlaying
-                        listeners.toList().forEach { it.onIsPlayingChanged(nextPlaying) }
-                    }
+                    updatePlayWhenReady(true)
                     Unit
                 }
                 "pause" -> {
-                    playWhenReady = false
-                    if (isPlaying) {
-                        isPlaying = false
-                        listeners.toList().forEach { it.onIsPlayingChanged(false) }
-                    }
+                    updatePlayWhenReady(false)
                     Unit
                 }
                 "seekBack" -> {
@@ -600,21 +638,16 @@ class PlayerControllerTest {
                     currentPosition = 0L
                     Unit
                 }
-                "hasNextMediaItem" -> false
+                "hasNextMediaItem" -> hasNextMediaItem
                 "seekToNext" -> Unit
                 "setPlayWhenReady" -> {
-                    playWhenReady = args[0] as Boolean
-                    val nextPlaying = playbackState == Player.STATE_READY && playerError == null && playWhenReady
-                    if (isPlaying != nextPlaying) {
-                        isPlaying = nextPlaying
-                        listeners.toList().forEach { it.onIsPlayingChanged(nextPlaying) }
-                    }
+                    updatePlayWhenReady(args[0] as Boolean)
                     Unit
                 }
                 "getPlayerError" -> playerError
                 "getCurrentMediaItemIndex" -> 0
                 "getMediaItemCount" -> 0
-                "isCommandAvailable" -> false
+                "isCommandAvailable" -> (args[0] as Int) in availableCommands
                 "seekTo" -> {
                     val oldPos = currentPosition
                     val newPos = (args[0] as Long).coerceAtLeast(0L)
@@ -708,10 +741,6 @@ class PlayerControllerTest {
                     it.onPlayerErrorChanged(error)
                 }
             } else {
-                if (playbackState == Player.STATE_IDLE) {
-                    playbackState = Player.STATE_BUFFERING
-                    listeners.toList().forEach { it.onPlaybackStateChanged(Player.STATE_BUFFERING) }
-                }
                 listeners.toList().forEach { it.onPlayerErrorChanged(null) }
             }
         }

@@ -17,7 +17,7 @@ class LocalBiliPlayerApp : Application(), ImageLoaderFactory {
             }
             .build()
 
-    internal companion object {
+    private companion object {
         const val COVER_MEMORY_CACHE_MAX_BYTES = 16 * 1024 * 1024
     }
 }
