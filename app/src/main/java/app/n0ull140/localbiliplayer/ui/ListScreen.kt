@@ -118,7 +118,7 @@ internal fun ListScreen(
     val showVideoList = canShowLibrary && hasItemsOrCriteria
     var showFilters by remember(showVideoList) { mutableStateOf(false) }
     var showSort by remember(showVideoList) { mutableStateOf(false) }
-    var collectionMenuGroup by remember { mutableStateOf<VideoGroup?>(null) }
+    var videoMenuGroup by remember { mutableStateOf<VideoGroup?>(null) }
     var focusSearchOnOpen by remember(showVideoList) { mutableStateOf(false) }
     var titleInputHasFocus by remember { mutableStateOf(false) }
     var checkingVideo by remember { mutableStateOf(false) }
@@ -295,9 +295,9 @@ internal fun ListScreen(
                     showSort = true
                 },
                 onOpenVideo = ::openVideo,
-                onOpenCollectionMenu = { group ->
+                onOpenVideoMenu = { group ->
                     finishTitleInput()
-                    collectionMenuGroup = group
+                    videoMenuGroup = group
                 },
                 modifier = Modifier.padding(
                     start = padding.calculateStartPadding(layoutDirection),
@@ -315,10 +315,11 @@ internal fun ListScreen(
     if (showSort && showVideoList) {
         LibrarySortDialog(state.sort, onSelect = state::applySort, onDismiss = { showSort = false })
     }
-    collectionMenuGroup?.let { targetGroup ->
+    videoMenuGroup?.let { targetGroup ->
         val managedCollectionId = targetGroup.managedCollectionId
+        val ownerName = targetGroup.ownerName
         AlertDialog(
-            onDismissRequest = { collectionMenuGroup = null },
+            onDismissRequest = { videoMenuGroup = null },
             title = {
                 Text(
                     targetGroup.title.ifBlank { stringResource(R.string.library_untitled_video) },
@@ -328,55 +329,72 @@ internal fun ListScreen(
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    if (ownerName.isNotBlank()) {
+                        VideoMenuAction(
+                            label = stringResource(R.string.library_filter_by_owner, ownerName),
+                            onClick = {
+                                videoMenuGroup = null
+                                state.filterByOwner(ownerName)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    }
                     val fetchLabel = if (managedCollectionId != null) {
-                        R.string.library_collection_menu_refresh
+                        stringResource(R.string.library_collection_menu_refresh)
                     } else {
-                        R.string.library_collection_menu_integrate
+                        stringResource(R.string.library_collection_menu_integrate)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !state.integratingCollection) {
-                                collectionMenuGroup = null
-                                triggerCollectionIntegration(targetGroup.aid)
-                            }
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(stringResource(fetchLabel), style = MaterialTheme.typography.bodyLarge)
-                    }
+                    VideoMenuAction(
+                        label = fetchLabel,
+                        enabled = !state.integratingCollection,
+                        onClick = {
+                            videoMenuGroup = null
+                            triggerCollectionIntegration(targetGroup.aid)
+                        },
+                    )
                     if (managedCollectionId != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val title = targetGroup.collection?.title
-                                        ?: state.collections.firstOrNull { it.id == managedCollectionId }?.title
-                                        ?: targetGroup.title
-                                    collectionMenuGroup = null
-                                    state.removeCollection(managedCollectionId)
-                                    showSnackbarMessage(resources.getString(R.string.library_collection_dissolved, title))
-                                }
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                stringResource(R.string.library_collection_menu_dissolve),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        VideoMenuAction(
+                            label = stringResource(R.string.library_collection_menu_dissolve),
+                            color = MaterialTheme.colorScheme.error,
+                            onClick = {
+                                val title = targetGroup.collection?.title
+                                    ?: state.collections.firstOrNull { it.id == managedCollectionId }?.title
+                                    ?: targetGroup.title
+                                videoMenuGroup = null
+                                state.removeCollection(managedCollectionId)
+                                showSnackbarMessage(
+                                    resources.getString(R.string.library_collection_dissolved, title),
+                                )
+                            },
+                        )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { collectionMenuGroup = null }) {
+                TextButton(onClick = { videoMenuGroup = null }) {
                     Text(stringResource(R.string.library_sort_cancel))
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun VideoMenuAction(
+    label: String,
+    color: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
     }
 }
 
@@ -387,7 +405,7 @@ private fun LibraryVideos(
     autoResume: Boolean,
     onOpenSort: () -> Unit,
     onOpenVideo: (VideoItem, List<VideoItem>, Boolean) -> Unit,
-    onOpenCollectionMenu: (VideoGroup) -> Unit,
+    onOpenVideoMenu: (VideoGroup) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visibleGroups = state.visibleGroups
@@ -488,7 +506,7 @@ private fun LibraryVideos(
                             onPlay = {
                                 onOpenVideo(pickDefaultPart(group, progressStore, autoResume), group.parts, true)
                             },
-                            onLongClick = { onOpenCollectionMenu(group) },
+                            onLongClick = { onOpenVideoMenu(group) },
                             onToggleExpand = if (canToggleParts) {
                                 { state.toggleGroupExpanded(group.key, isPartTitleMatch) }
                             } else {
