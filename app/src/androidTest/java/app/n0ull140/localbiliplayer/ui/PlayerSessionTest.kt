@@ -373,6 +373,34 @@ class PlayerSessionTest {
         }
     }
 
+    @Test
+    fun lockedUnlockButtonAutoHidesAndRevealRestartsTimer() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            controlsTimeoutMs = 80L,
+            scope = this,
+            player = FakeSessionPlayer(),
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            session.lock()
+            assertTrue(session.ui.showUnlockButton)
+
+            delay(140L)
+            assertFalse(session.ui.showUnlockButton)
+
+            session.revealUnlockButton()
+            assertTrue(session.ui.showUnlockButton)
+            delay(140L)
+            assertFalse(session.ui.showUnlockButton)
+        } finally {
+            session.close()
+        }
+    }
+
     private fun createSession(
         initialVideo: VideoItem,
         initialQueue: List<VideoItem>,

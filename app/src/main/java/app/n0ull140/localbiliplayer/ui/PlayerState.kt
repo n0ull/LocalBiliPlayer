@@ -49,6 +49,8 @@ internal class PlayerState(
         private set
     var locked by mutableStateOf(false)
         private set
+    var unlockButtonVisible by mutableStateOf(false)
+        private set
     var blockReason by mutableStateOf<String?>(null)
         private set
     var hasPlayerError by mutableStateOf(false)
@@ -79,6 +81,7 @@ internal class PlayerState(
     val showBottomControls: Boolean get() = canToggleControls && controlsVisible
     val showSideControls: Boolean get() = showBottomControls
     val showLockButton: Boolean get() = isLandscape && showSideControls
+    val showUnlockButton: Boolean get() = locked && unlockButtonVisible
     val showLoading: Boolean get() = !isPlayerReady && !hasPlaybackError
     val showResumeHint: Boolean get() = !locked && !panelOpen && !hasPlaybackError && resumeHintPositionMs != null
     val hasSubtitles: Boolean get() = subtitles.isNotEmpty()
@@ -94,6 +97,7 @@ internal class PlayerState(
         isLandscape = landscape
         if (!landscape && locked) {
             locked = false
+            unlockButtonVisible = false
         }
     }
 
@@ -117,6 +121,7 @@ internal class PlayerState(
         panel = null
         controlsVisible = false
         resumeHintPositionMs = null
+        unlockButtonVisible = false
     }
 
     fun onPlayerReadyChanged(ready: Boolean) {
@@ -127,6 +132,7 @@ internal class PlayerState(
         } else {
             controlsVisible = false
             locked = false
+            unlockButtonVisible = false
         }
     }
 
@@ -234,12 +240,24 @@ internal class PlayerState(
         panel = null
         controlsVisible = false
         resumeHintPositionMs = null
+        unlockButtonVisible = true
     }
 
     fun unlock() {
         if (!locked) return
         locked = false
+        unlockButtonVisible = false
         revealControls()
+    }
+
+    fun revealUnlockButton() {
+        if (!locked) return
+        unlockButtonVisible = true
+    }
+
+    fun hideUnlockButton() {
+        if (!unlockButtonVisible) return
+        unlockButtonVisible = false
     }
 
     private fun revealControls() {

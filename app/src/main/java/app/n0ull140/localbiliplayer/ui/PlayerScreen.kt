@@ -8,8 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +64,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -131,6 +131,7 @@ internal fun PlayerScreen(
     }
     val state = session.ui
     val player by session.controller.player.collectAsState()
+    val isPlaying by session.controller.isPlaying.collectAsState()
     val platformSessionToken by session.controller.platformSessionToken.collectAsState()
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
 
@@ -210,6 +211,7 @@ internal fun PlayerScreen(
                 }
                 view.resizeMode = state.resizeMode.toMedia3ResizeMode()
                 view.setCustomErrorMessage(state.blockReason)
+                view.keepScreenOn = isPlaying
             },
             onRelease = { view ->
                 view.player = null
@@ -391,7 +393,9 @@ internal fun PlayerScreen(
 
         if (state.locked) {
             LockOverlay(
+                showUnlockButton = state.showUnlockButton,
                 insets = controlsInsets,
+                onReveal = session::revealUnlockButton,
                 onUnlock = session::unlock,
             )
         }
@@ -497,29 +501,45 @@ private fun ResumeHintBar(
     }
 }
 
-/** 锁定态：画面点击全部吞掉（保留系统全面屏边缘手势与通知栏下拉），只剩右缘的解锁按钮。 */
+/** 锁定态：点击画面只唤出解锁按钮，不触发任何播放操作；解锁按钮超时自动隐藏以保护画面。 */
 @Composable
 private fun LockOverlay(
+    showUnlockButton: Boolean,
     insets: WindowInsets,
+    onReveal: () -> Unit,
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val reveal by rememberUpdatedState(onReveal)
+    val unlock by rememberUpdatedState(onUnlock)
+    // 解锁按钮隐藏时，给无障碍服务保留一个全屏解锁入口；按钮可见时避免重复语义。
+    val hiddenButtonSemantics = if (showUnlockButton) {
+        Modifier
+    } else {
+        Modifier.semantics {
+            onClick(label = "解锁屏幕") {
+                unlock()
+                true
+            }
+        }
+    }
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false).consume()
-                    }
-                },
+                    detectTapGestures { reveal() }
+                }
+                .then(hiddenButtonSemantics),
         )
-        ScreenLockButton(
-            locked = true,
-            insets = insets,
-            onClick = onUnlock,
-            modifier = Modifier.align(Alignment.CenterEnd),
-        )
+        if (showUnlockButton) {
+            ScreenLockButton(
+                locked = true,
+                insets = insets,
+                onClick = onUnlock,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
     }
 }
 
