@@ -28,6 +28,20 @@ import kotlinx.coroutines.withContext
 
 internal enum class LibraryStatus { NEEDS_DIRECTORY, LOADING_RESULTS, NEEDS_SCAN, SCANNING, READY, SCAN_FAILED }
 
+/**
+ * 启动旅程的终点：主内容已呈现、用户可操作。
+ * 转圈态（LOADING_RESULTS、SCANNING）不算，否则 reportFullyDrawn 会把 TTFD 停在首帧。
+ */
+internal val LibraryStatus.isContentReady: Boolean
+    get() = this == LibraryStatus.READY ||
+        this == LibraryStatus.NEEDS_SCAN ||
+        this == LibraryStatus.NEEDS_DIRECTORY ||
+        this == LibraryStatus.SCAN_FAILED
+
+/** 与 [isContentReady] 互补：首页还在转圈。 */
+internal val LibraryStatus.isLoading: Boolean
+    get() = !isContentReady
+
 internal data class RefreshCompletedNotice(
     val id: Int,
     val videoCount: Int,

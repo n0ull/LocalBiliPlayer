@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -117,6 +118,8 @@ private fun AppNav(
     val listState = remember(repository, scope) {
         ListState(repository, scope)
     }
+    // 放在 AppNav 而非 ListScreen：切页不会 dispose 掉 reporter，启动上报不会丢。
+    ReportDrawnWhen { listState.status.isContentReady }
     when (val current = screen) {
         Screen.List -> ListScreen(
             state = listState,
