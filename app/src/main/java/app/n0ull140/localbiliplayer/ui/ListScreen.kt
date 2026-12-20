@@ -554,7 +554,7 @@ private fun LibraryEmptyState(status: LibraryStatus, onRefresh: () -> Unit, modi
         LibraryStatus.SCAN_FAILED -> R.string.library_retry
         else -> null
     }
-    val isLoading = status == LibraryStatus.LOADING_RESULTS || status == LibraryStatus.SCANNING
+    val isLoading = status.isLoading
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(24.dp),

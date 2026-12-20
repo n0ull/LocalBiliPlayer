@@ -60,6 +60,7 @@ ui (Compose 页面与状态)
 - **保持依赖极简**：App 只有五个页面，不引入 Hilt、Room、Retrofit、Navigation，代码里也不使用 `ViewModel`（靠 `remember` 传参即可）；XML 主题只用 AppCompat。
 - **封面内存缓存封顶 16 MiB**：根包 `LocalBiliPlayerApp`（`Application` + Coil `ImageLoaderFactory`）将 Coil 全局单例 `ImageLoader` 的强引用内存缓存上限设为 16 MiB，避免本地缓存数百条视频时按默认 20% 堆上限常驻几十 MB 封面图。
 - **Release 使用 R8，但不启用 `packageScope`。** 曾启用 `packageScope` 的对照包把 Kotlin 序列子类和包内父类分到不同包，协程主调度器初始化时抛 `IllegalAccessError`；因此现在只保留 `optimization.enable = true`。
+- **启动上报用 `ReportDrawnWhen` 而不是首帧**：`reportFullyDrawn` 决定系统的 TTFD。`AppNav` 里等 `LibraryStatus.isContentReady`（列表 / 待扫描 / 待授权 / 扫描失败）再上报，避免把 TTFD 停在首帧转圈；放在 `AppNav` 而非 `ListScreen`，切页不会 dispose 掉 reporter。
 - **部分核心逻辑避开 `org.json`**：`EntryJsonParser`、`BiliSubtitleParser`、`BiliCollectionClient`、`CollectionStore`、`BiliChapterClient`、`ChapterStore` 与 `SubtitleStyleStore` 共用 `model/SimpleJsonReader` 做纯 Kotlin JSON 解析，使目录条目与 DRM 判定、合集与章节解析及持久化、字幕解析和样式存储能直接跑纯 JVM 单测；真正依赖 Android 框架的部分（如 `ScanResultStore`、文件持久化集成与中文拼音排序）则放进 `androidTest`。
 - **静态检查暂缓 detekt**：目前 `./gradlew check` 已挂 ktlint 和 Android Lint；detekt 1.23.8 不兼容 Gradle 9，`2.0.0-alpha.6` 存在类型解析 bug，等稳定后再接入。
 
