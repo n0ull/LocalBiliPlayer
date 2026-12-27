@@ -12,6 +12,8 @@ internal enum class LibrarySort(
     OLDEST_FIRST(R.string.library_oldest_first),
     SHORTEST_FIRST(R.string.library_shortest_first),
     LONGEST_FIRST(R.string.library_longest_first),
+    SMALLEST_FIRST(R.string.library_smallest_first),
+    LARGEST_FIRST(R.string.library_largest_first),
     TITLE_ASCENDING(R.string.library_title_ascending),
     TITLE_DESCENDING(R.string.library_title_descending),
     OWNER_ASCENDING(R.string.library_owner_ascending),

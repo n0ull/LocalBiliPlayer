@@ -33,6 +33,8 @@
     <string name="library_oldest_first">最早下载优先</string>
     <string name="library_shortest_first">时长从短到长</string>
     <string name="library_longest_first">时长从长到短</string>
+    <string name="library_smallest_first">文件大小从小到大</string>
+    <string name="library_largest_first">文件大小从大到小</string>
     <string name="library_title_ascending">标题升序</string>
     <string name="library_title_descending">标题降序</string>
     <string name="library_owner_ascending">UP 主名称升序</string>

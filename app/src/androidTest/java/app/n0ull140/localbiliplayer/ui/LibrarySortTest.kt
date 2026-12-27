@@ -269,4 +269,32 @@ class LibrarySortTest {
             progressStore.clearAll()
         }
     }
+
+    @Test
+    fun sortVideoGroupsBySizeSumsPartsPlacesUnknownLastAndKeepsTiesStable() {
+        val gSmall = VideoGroup("a_small", listOf(baseVideo.copy(aid = "a_small", cid = "c_s", sizeBytes = 1_000L)))
+        val gMid = VideoGroup("a_mid", listOf(baseVideo.copy(aid = "a_mid", cid = "c_m", sizeBytes = 7_000L)))
+        // 求和 10_000 > gMid(7_000) > 取最大/首个(5_000)；只有求和才能把 gMulti 排到 gMid 之后
+        val gMulti = VideoGroup(
+            "a_multi",
+            listOf(
+                baseVideo.copy(aid = "a_multi", cid = "c_1", sizeBytes = 5_000L),
+                baseVideo.copy(aid = "a_multi", cid = "c_2", sizeBytes = 5_000L),
+            ),
+        )
+        val gTie = VideoGroup("a_tie", listOf(baseVideo.copy(aid = "a_tie", cid = "c_t", sizeBytes = 10_000L)))
+        val gUnknown = VideoGroup("a_unknown", listOf(baseVideo.copy(aid = "a_unknown", cid = "c_u", sizeBytes = 0L)))
+        // 输入顺序里 gTie 在 gMulti 之前；同为 10_000 时应保持该顺序
+        val input = listOf(gTie, gUnknown, gMulti, gSmall, gMid)
+
+        assertEquals(10_000L, gMulti.totalSizeBytes)
+        assertEquals(
+            listOf("a_small", "a_mid", "a_tie", "a_multi", "a_unknown"),
+            sortVideoGroups(input, LibrarySort.SMALLEST_FIRST).map { it.aid },
+        )
+        assertEquals(
+            listOf("a_tie", "a_multi", "a_mid", "a_small", "a_unknown"),
+            sortVideoGroups(input, LibrarySort.LARGEST_FIRST).map { it.aid },
+        )
+    }
 }
