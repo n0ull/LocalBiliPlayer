@@ -4,7 +4,8 @@ import android.net.Uri
 
 /**
  * 一个可播放的 B站缓存视频（一个 aid 下的一个 cid）。
- * 字段来自缓存目录的 entry.json 与 index.json。
+ * 字段来自缓存目录的 entry.json、index.json 与 SAF 目录条目；
+ * sizeBytes 是 video.m4s 与 audio.m4s 的字节数之和，0 表示未知。
  */
 data class VideoItem(
     val aid: String,
@@ -24,6 +25,7 @@ data class VideoItem(
     val coverUri: Uri?,
     val subtitlesDirUri: Uri? = null,
     val partTitle: String = "",
+    val sizeBytes: Long = 0L,
 ) {
     val isPortrait: Boolean get() = height > width
     val partDisplayLabel: String get() = formatPartDisplayLabel(pageIndex, title, partTitle)

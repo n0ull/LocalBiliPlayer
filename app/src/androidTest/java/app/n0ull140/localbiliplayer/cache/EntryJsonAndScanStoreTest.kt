@@ -14,14 +14,14 @@ import java.io.File
 class EntryJsonAndScanStoreTest {
 
     @Test
-    fun scanResultStoreInvalidatesLegacyV2SnapshotsAndRoundTripsV3Fields() {
+    fun scanResultStoreInvalidatesLegacyV3SnapshotsAndRoundTripsV4Fields() {
         val cacheDir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val tempFile = File.createTempFile("scan_result_test", ".json", cacheDir)
         val sourceUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3Adownload")
         try {
             val store = ScanResultStore(tempFile)
             tempFile.writeText(
-                """{"schemaVersion":2,"sourceUri":"$sourceUri","videos":[]}""",
+                """{"schemaVersion":3,"sourceUri":"$sourceUri","videos":[]}""",
             )
             assertNull(store.load(sourceUri))
 
@@ -44,6 +44,7 @@ class EntryJsonAndScanStoreTest {
                     coverUri = Uri.parse("content://cover/1"),
                     subtitlesDirUri = Uri.parse("content://subtitles/1"),
                     partTitle = "【附录】影院",
+                    sizeBytes = 745_192_351L,
                 ),
             )
             store.save(sourceUri, expected)
