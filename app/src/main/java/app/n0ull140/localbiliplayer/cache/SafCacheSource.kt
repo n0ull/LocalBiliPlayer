@@ -70,6 +70,7 @@ class SafCacheSource(
             coverUri = cChildren[COVER_JPG]?.let(::documentUri),
             subtitlesDirUri = subtitlesDir?.let(::documentUri),
             partTitle = meta.partTitle,
+            sizeBytes = videoFile.sizeBytes + audioFile.sizeBytes,
         )
     }
 
@@ -80,12 +81,16 @@ class SafCacheSource(
             val idColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
             val nameColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
             val mimeTypeColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
+            // 用 getColumnIndex 而非 OrThrow：provider 省略该列时按未知大小处理，不让整次扫描失败。
+            val sizeColumn = cursor.getColumnIndex(Document.COLUMN_SIZE)
             buildList {
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(idColumn) ?: continue
                     val name = cursor.getString(nameColumn) ?: continue
                     val isDirectory = cursor.getString(mimeTypeColumn) == Document.MIME_TYPE_DIR
-                    add(DirectoryEntry(id, name, isDirectory))
+                    val hasSize = sizeColumn >= 0 && !cursor.isNull(sizeColumn)
+                    val sizeBytes = if (hasSize) cursor.getLong(sizeColumn) else 0L
+                    add(DirectoryEntry(id, name, isDirectory, sizeBytes))
                 }
             }
         }.orEmpty()
@@ -99,13 +104,24 @@ class SafCacheSource(
             ?.use { it.readBytes().decodeToString() }
             ?: ""
 
-    private data class DirectoryEntry(val id: String, val name: String, val isDirectory: Boolean)
+    private data class DirectoryEntry(
+        val id: String,
+        val name: String,
+        val isDirectory: Boolean,
+        val sizeBytes: Long,
+    )
 
     private companion object {
         // Android 进程默认 Binder 线程池约 15 线程；限制并发度避免数百目录同时打满 64 条 IO 线程、造成 CursorWindow 内存尖峰与 Binder 拥堵。
         const val SCAN_PARALLELISM = 6
         val SCAN_DISPATCHER = Dispatchers.IO.limitedParallelism(SCAN_PARALLELISM)
-        val CHILD_COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        val CHILD_COLUMNS =
+            arrayOf(
+                Document.COLUMN_DOCUMENT_ID,
+                Document.COLUMN_DISPLAY_NAME,
+                Document.COLUMN_MIME_TYPE,
+                Document.COLUMN_SIZE,
+            )
         const val ENTRY_JSON = "entry.json"
         const val INDEX_JSON = "index.json"
         const val VIDEO_M4S = "video.m4s"

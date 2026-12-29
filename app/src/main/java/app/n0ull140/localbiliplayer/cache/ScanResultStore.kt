@@ -56,6 +56,7 @@ class ScanResultStore internal constructor(private val file: File) {
         .put(KEY_COVER_URI, coverUri?.toString() ?: "")
         .put(KEY_SUBTITLES_DIR_URI, subtitlesDirUri?.toString() ?: "")
         .put(KEY_PART_TITLE, partTitle)
+        .put(KEY_SIZE_BYTES, sizeBytes)
 
     private fun JSONObject.toVideoItem(): VideoItem = VideoItem(
         aid = optString("aid"),
@@ -75,11 +76,12 @@ class ScanResultStore internal constructor(private val file: File) {
         coverUri = optString(KEY_COVER_URI).ifEmpty { null }?.let(Uri::parse),
         subtitlesDirUri = optString(KEY_SUBTITLES_DIR_URI).ifEmpty { null }?.let(Uri::parse),
         partTitle = optString(KEY_PART_TITLE, ""),
+        sizeBytes = optLong(KEY_SIZE_BYTES, 0L),
     )
 
     private companion object {
         const val FILE_NAME = "scan_result.json"
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         const val KEY_SCHEMA_VERSION = "schemaVersion"
         const val KEY_SOURCE = "sourceUri"
         const val KEY_VIDEOS = "videos"
@@ -87,5 +89,6 @@ class ScanResultStore internal constructor(private val file: File) {
         const val KEY_COVER_URI = "coverUri"
         const val KEY_SUBTITLES_DIR_URI = "subtitlesDirUri"
         const val KEY_PART_TITLE = "partTitle"
+        const val KEY_SIZE_BYTES = "sizeBytes"
     }
 }

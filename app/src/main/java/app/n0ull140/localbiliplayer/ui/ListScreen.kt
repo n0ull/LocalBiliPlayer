@@ -99,6 +99,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ListScreen(
     state: ListState,
+    configuredLabelMode: LibraryLabelMode,
     progressStore: PlaybackProgressStore,
     autoResume: Boolean,
     missingVideoAction: MissingVideoAction,
@@ -288,6 +289,7 @@ internal fun ListScreen(
             val layoutDirection = LocalLayoutDirection.current
             LibraryVideos(
                 state = state,
+                labelMode = configuredLabelMode.forSort(state.sort),
                 progressStore = progressStore,
                 autoResume = autoResume,
                 onOpenSort = {
@@ -401,6 +403,7 @@ private fun VideoMenuAction(
 @Composable
 private fun LibraryVideos(
     state: ListState,
+    labelMode: LibraryLabelMode,
     progressStore: PlaybackProgressStore,
     autoResume: Boolean,
     onOpenSort: () -> Unit,
@@ -501,6 +504,7 @@ private fun LibraryVideos(
                     item(key = group.key, contentType = "video_group") {
                         VideoGroupRow(
                             group = group,
+                            labelMode = labelMode,
                             allPartsExpanded = allPartsExpanded,
                             isPartTitleMatch = isPartTitleMatch,
                             onPlay = {
@@ -522,6 +526,7 @@ private fun LibraryVideos(
                         val resumeMs = if (autoResume) progressStore.load(entry.video) else null
                         VideoPartRow(
                             entry = entry,
+                            partLabel = labelMode.partLabel(entry.video),
                             isCollection = group.isCollection,
                             resumePositionMs = resumeMs,
                             matchesSearch = "${entry.video.aid}_${entry.video.cid}" in matchedKeys,
@@ -605,6 +610,7 @@ private fun LibraryEmptyState(status: LibraryStatus, onRefresh: () -> Unit, modi
 @Composable
 private fun VideoGroupRow(
     group: VideoGroup,
+    labelMode: LibraryLabelMode,
     allPartsExpanded: Boolean,
     isPartTitleMatch: Boolean,
     onPlay: () -> Unit,
@@ -656,15 +662,19 @@ private fun VideoGroupRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (group.qualityLabel.isNotBlank()) {
+                    val groupLabel = labelMode.groupLabel(group)
+                    if (groupLabel != null) {
+                        val colors = MaterialTheme.colorScheme
+                        val isSize = labelMode == LibraryLabelMode.FileSize
+                        val background = if (isSize) colors.primaryContainer else colors.secondaryContainer
                         Text(
-                            group.qualityLabel,
+                            groupLabel,
                             modifier = Modifier
                                 .widthIn(max = 96.dp)
-                                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(5.dp))
+                                .background(background, RoundedCornerShape(5.dp))
                                 .padding(horizontal = 5.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = if (isSize) colors.onPrimaryContainer else colors.onSecondaryContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -734,6 +744,7 @@ private fun VideoGroupRow(
 @Composable
 private fun VideoPartRow(
     entry: GroupVideoEntry,
+    partLabel: String?,
     isCollection: Boolean,
     resumePositionMs: Long?,
     matchesSearch: Boolean,
@@ -800,12 +811,19 @@ private fun VideoPartRow(
                     )
                 }
             }
-            if (part.durationMs > 0L) {
+            val metaText =
+                listOfNotNull(
+                    part.durationMs.takeIf { it > 0L }?.let(::formatDuration),
+                    partLabel,
+                ).joinToString("\n")
+            if (metaText.isNotEmpty()) {
                 Text(
-                    formatDuration(part.durationMs),
+                    metaText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    softWrap = false,
+                    maxLines = 2,
                 )
             }
         }

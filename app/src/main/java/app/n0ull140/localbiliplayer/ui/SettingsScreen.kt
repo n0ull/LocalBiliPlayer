@@ -68,7 +68,7 @@ fun SettingsScreen(
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    themeStore: ThemeStore,
+    appearanceSettings: AppearanceSettings,
     collections: List<VideoCollection>,
     onRemoveCollection: (String) -> Unit,
     onClearCollections: () -> Unit,
@@ -81,7 +81,8 @@ fun SettingsScreen(
     var subtitlesEnabled by remember { mutableStateOf(playerSettings.subtitlesEnabled) }
     var backgroundPlayback by remember { mutableStateOf(playerSettings.backgroundPlayback) }
     val subtitleStyleState by subtitleStyleStore.state.collectAsState()
-    val themeMode by themeStore.mode.collectAsState()
+    val themeMode by appearanceSettings.themeMode.collectAsState()
+    val libraryLabelMode by appearanceSettings.libraryLabelMode.collectAsState()
     var progressCount by remember { mutableIntStateOf(progressStore.count()) }
     var showClearProgressDialog by remember { mutableStateOf(false) }
     var showCollectionsDialog by remember { mutableStateOf(false) }
@@ -90,7 +91,15 @@ fun SettingsScreen(
         SettingItem(
             title = "深色模式",
             options = ThemeMode.entries.map { mode ->
-                Choice(mode.label, selected = mode == themeMode) { themeStore.setMode(mode) }
+                Choice(mode.label, selected = mode == themeMode) { appearanceSettings.setThemeMode(mode) }
+            },
+        ),
+        SettingItem(
+            title = "列表信息展示",
+            options = LibraryLabelMode.entries.map { mode ->
+                Choice(mode.label, selected = mode == libraryLabelMode) {
+                    appearanceSettings.setLibraryLabelMode(mode)
+                }
             },
         ),
         SettingItem(

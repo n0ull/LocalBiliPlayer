@@ -40,6 +40,8 @@ internal data class VideoGroup(
     val earliestCreateStamp: Long
         get() = parts.mapNotNull { it.timeCreateStamp.takeIf { ts -> ts > 0L } }.minOrNull() ?: 0L
     val durationText: String? get() = totalDurationMs.takeIf { it > 0L }?.let(::formatDuration)
+    val totalSizeBytes: Long get() = parts.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    val sizeText: String? get() = totalSizeBytes.takeIf { it > 0L }?.let(::formatFileSize)
     val singlePartBadge: String?
         get() = if (!isCollection && !isMultiPart && primary.pageIndex > 1) primary.partDisplayLabel else null
     val managedCollectionId: String? get() = collection?.id ?: recordedCollectionId
@@ -178,6 +180,8 @@ internal fun sortVideoGroups(groups: List<VideoGroup>, sort: LibrarySort): List<
     LibrarySort.OLDEST_FIRST -> sortByNumber(groups, descending = false, VideoGroup::earliestCreateStamp)
     LibrarySort.SHORTEST_FIRST -> sortByNumber(groups, descending = false, VideoGroup::totalDurationMs)
     LibrarySort.LONGEST_FIRST -> sortByNumber(groups, descending = true, VideoGroup::totalDurationMs)
+    LibrarySort.SMALLEST_FIRST -> sortByNumber(groups, descending = false, VideoGroup::totalSizeBytes)
+    LibrarySort.LARGEST_FIRST -> sortByNumber(groups, descending = true, VideoGroup::totalSizeBytes)
     LibrarySort.TITLE_ASCENDING -> sortGroupsByText(groups, descending = false, VideoGroup::title)
     LibrarySort.TITLE_DESCENDING -> sortGroupsByText(groups, descending = true, VideoGroup::title)
     LibrarySort.OWNER_ASCENDING -> sortGroupsByText(groups, descending = false, VideoGroup::ownerName)

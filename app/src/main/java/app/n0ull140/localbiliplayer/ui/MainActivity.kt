@@ -49,15 +49,15 @@ class MainActivity : ComponentActivity() {
         val playerSettings = PlayerSettings(applicationContext)
         val progressStore = PlaybackProgressStore(applicationContext)
         val subtitleStyleStore = SubtitleStyleStore(applicationContext)
-        val themeStore = ThemeStore(applicationContext)
+        val appearanceSettings = AppearanceSettings(applicationContext)
         val systemDarkAtStart =
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        applySystemBars(resolveDarkTheme(themeStore.mode.value, systemDarkAtStart))
+        applySystemBars(resolveDarkTheme(appearanceSettings.themeMode.value, systemDarkAtStart))
         // 主页固定竖屏；播放页自行控制方向，退出时恢复
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         volumeControlStream = AudioManager.STREAM_MUSIC
         setContent {
-            val themeMode by themeStore.mode.collectAsState()
+            val themeMode by appearanceSettings.themeMode.collectAsState()
             val darkTheme = resolveDarkTheme(themeMode, isSystemInDarkTheme())
             var screen by remember { mutableStateOf<Screen>(Screen.List) }
             val useDarkSystemBars = shouldUseDarkSystemBars(darkTheme, isPlayer = screen is Screen.Player)
@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                         playerSettings = playerSettings,
                         progressStore = progressStore,
                         subtitleStyleStore = subtitleStyleStore,
-                        themeStore = themeStore,
+                        appearanceSettings = appearanceSettings,
                     )
                 }
             }
@@ -112,7 +112,7 @@ private fun AppNav(
     playerSettings: PlayerSettings,
     progressStore: PlaybackProgressStore,
     subtitleStyleStore: SubtitleStyleStore,
-    themeStore: ThemeStore,
+    appearanceSettings: AppearanceSettings,
 ) {
     val scope = rememberCoroutineScope()
     val listState = remember(repository, scope) {
@@ -123,6 +123,7 @@ private fun AppNav(
     when (val current = screen) {
         Screen.List -> ListScreen(
             state = listState,
+            configuredLabelMode = appearanceSettings.libraryLabelMode.collectAsState().value,
             progressStore = progressStore,
             autoResume = playerSettings.autoResume,
             missingVideoAction = playerSettings.missingVideoAction,
@@ -140,7 +141,7 @@ private fun AppNav(
             playerSettings = playerSettings,
             progressStore = progressStore,
             subtitleStyleStore = subtitleStyleStore,
-            themeStore = themeStore,
+            appearanceSettings = appearanceSettings,
             collections = listState.collections,
             onRemoveCollection = listState::removeCollection,
             onClearCollections = listState::clearCollections,

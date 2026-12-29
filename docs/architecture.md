@@ -26,14 +26,15 @@ ui (Compose 页面与状态)
 - `cache`：对 `ui` 的唯一入口是 `CacheRepository`，它收拢 SAF 授权状态、目录扫描（`SafCacheSource`）、JSON 解析（`EntryJsonParser`、`BiliSubtitleParser`）、播放前检查、扫描快照（`ScanResultStore`），以及按需查询 B 站合集（`BiliCollectionClient`）与独立合集清单持久化（`CollectionStore`）、按需查询官方时间线章节（`BiliChapterClient`）与独立章节缓存（`ChapterStore`）。
 - `player`：用 `PlaybackService`（`MediaSessionService` 前台媒体服务）托管 `ExoPlayer` 与 `MediaSession`，配合 `HeadsetButtonHandler` 处理有线单键耳机连击与蓝牙媒体键分发；由 `PlayerController` 在会话内复用 `MediaController` 连接，统一管住播放队列、播放模式（`PlaybackMode`）、倍速、音轨状态与平台会话 Token，配合 `PlayerSettings`、`PlaybackProgressStore`、`SubtitleStyleStore` 管本地持久化。
 - `ui`：
-  - **页面、路由与外观**：五个 Compose 页面（列表、播放、设置、字幕样式、验证）；路由和系统栏外观写在 `MainActivity`；主题与外观偏好由 `AppTheme` / `ThemeStore` 持久化。
+  - **页面、路由与外观**：五个 Compose 页面（列表、播放、设置、字幕样式、验证）；路由和系统栏外观写在 `MainActivity`。由 `AppearanceSettings` 持久化主题与列表标签偏好，`AppTheme` 负责主题解析与应用。
+  - **首页列表展示**：`LibraryLabelMode.forSort` 在按文件大小排序时临时显示大小，其他排序沿用用户偏好（默认画质），不回写设置。画质只在组行展示首个非空值，成员行不重复标注；大小模式下组行显示总大小，成员行在时长下方显示各自大小。标签模式不参与筛选、分组和播放队列构建。
   - **状态与编排**：首页由 `ListState` 承载列表与缓存交互；播放页由 `PlayerSession` 统一承载会话编排、控制栏自动隐藏和设置双向同步，内部持有 `PlayerState` 与 `PlayerController`。
   - **播放页组件**：`PlayerScreen` 按「纯视频 `PlayerView`（禁用内置控制器）→ 叠加层 `SubtitleOverlay` → 控件与交互层」三层组织，并传递底栏实测避让高度；`PlayerBottomBar` 是纯 Compose 底部控制栏与章节分段进度条；`PlayerPanels` 承载各弹窗面板。
 
 ## 视频是怎么播出来的
 
 1. **授权、扫描与合集归组**
-   - **授权与扫描**：在设置的验证页通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标、以有界并发扫描目录，避免打满 Binder 线程池；扫描只解析 `entry.json`，故意不读 `index.json`，省掉几百次额外文件读取。
+   - **授权与扫描**：在设置的验证页通过 SAF 拿到 `Android/data/tv.danmaku.bili/download` 的持久读权限。`SafCacheSource` 用 `DocumentsContract` 游标、以有界并发扫描目录，避免打满 Binder 线程池；扫描只解析 `entry.json`，故意不读 `index.json`，省掉几百次额外文件读取；文件大小取自同一次游标查询的 `_size` 列（`video.m4s + audio.m4s`），零额外 IO。
    - **快照**：扫描结果由 `CacheRepository` 交给私有 `scan_result.json`（`ScanResultStore`）持久化。SAF 遍历几百个目录要十多秒，所以首页启动直接读快照，重新扫描交给用户手动触发；完成后在首页用 Snackbar 提示更新结果。
    - **合集归组**：不自动批量联网。用户长按首页卡片，或在播放页更多菜单点「整合所属合集」，`CacheRepository.integrateCollectionFor` 才单次请求 B 站公开详情接口（`/x/web-interface/view?aid=<aid>`）解析 `ugc_season` 有序列表；`CollectionStore` 写入独立的 `collections.json`，与 `scan_result.json` 分离，刷新缓存时按合集离线归组且不丢记录。
    - **长按快捷筛选**：长按首页卡片的弹窗同时提供「按该 UP 主筛选」，`ListState.filterByOwner` 只保留该 UP 主条件并清空画质、时长、横竖屏；之后仍可在筛选弹窗里继续叠加其他条件。
@@ -68,7 +69,7 @@ ui (Compose 页面与状态)
 
 ## 改代码容易踩的坑
 
-- **改 `VideoItem` 字段别忘升快照版本**：`ScanResultStore` 目前是 `SCHEMA_VERSION = 3`。增改扫描落盘字段时，同步改 `EntryJsonParser`、`SafCacheSource`、`ScanResultStore` 并递增版本号，让老快照自动失效触发重扫，同时更新 `EntryJsonAndScanStoreTest`。
+- **改 `VideoItem` 字段别忘升快照版本**：`ScanResultStore` 目前是 `SCHEMA_VERSION = 4`。增改扫描落盘字段时，同步改 `SafCacheSource`（来自 `entry.json` 的字段还要改 `EntryJsonParser`）、`ScanResultStore` 并递增版本号，让老快照自动失效触发重扫，同时更新 `EntryJsonAndScanStoreTest`。
 - **别让 UI 绕开封装层**：读缓存文件统一走 `CacheRepository`，播放实例、播放队列、播放模式和倍速统一留在 `PlayerController`，不要在 UI 里另抄一份状态，也不要在 UI 直接用 `ContentResolver` 读缓存或自己建 `ExoPlayer`。
 - **续播记录分了两个 SharedPreferences**：`PlaybackProgressStore` 把播放进度存在 `playback_progress`，把每个 `aid` 最近看的分 P 与每个合集最近看的视频（`col_<collectionId>`）存在 `playback_last_part`。拆分是为了不让多 P / 合集索引污染设置页显示的「已记录 N 个视频」计数；清理单集进度或拖回开头时，两边必须同步清理。
 - **B 站本地缓存目录备忘**（Android 12 真机样本：518 个 `aid`、527 条流、约 97.3 GB，约 75 个竖屏视频）：
@@ -121,4 +122,5 @@ download/<aid>/c_<cid>/
 | 扫描、快照、DRM 预检 | `EntryJsonAndScanStoreTest`（androidTest） |
 | 播放器、队列、耳机 | `PlayerControllerTest`（test）、`PlayerControllerPlayTest`、`PlayerSessionTest`（androidTest） |
 | 字幕、章节、合集 | `BiliSubtitleParserTest`、`BiliChapterAndStoreTest`、`BiliCollectionAndStoreTest`（test） |
-| UI 分组、排序、筛选 | `LibraryGroupTest`（test）、`LibrarySortTest`、`LibraryFilterTest`、`ListStateFilterTest`（androidTest） |
+| 主题、外观偏好与列表标签 | `AppThemeTest`、`AppearanceSettingsTest`（test）、`LibraryLabelModeTest`（androidTest） |
+| UI 分组、排序、筛选、大小格式化 | `LibraryGroupTest`、`FileSizeFormatTest`（test）、`LibrarySortTest`、`LibraryFilterTest`、`ListStateFilterTest`（androidTest） |

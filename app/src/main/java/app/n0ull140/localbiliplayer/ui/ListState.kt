@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 internal enum class LibraryStatus { NEEDS_DIRECTORY, LOADING_RESULTS, NEEDS_SCAN, SCANNING, READY, SCAN_FAILED }
 
@@ -444,3 +445,12 @@ internal fun formatDuration(ms: Long): String {
         "%d:%02d".format(minutes, seconds)
     }
 }
+
+/** 与系统设置一致使用十进制单位（1 KB = 1000 B），保留 1 位小数。 */
+internal fun formatFileSize(bytes: Long): String =
+    when {
+        bytes < 1_000L -> "$bytes B"
+        bytes < 1_000_000L -> String.format(Locale.US, "%.1f KB", bytes / 1_000.0)
+        bytes < 1_000_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+        else -> String.format(Locale.US, "%.1f GB", bytes / 1_000_000_000.0)
+    }
