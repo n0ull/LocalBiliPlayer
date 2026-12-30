@@ -214,6 +214,7 @@ internal class PlayerSession internal constructor(
         val current = activeVideo
         displayQueue.indexOfFirst { it.isSameVideo(current) }
     }
+    private val isScrubbing: Boolean get() = scrubOwner != null
 
     var activeSubtitleLines by mutableStateOf<List<String>>(emptyList())
         private set
@@ -234,7 +235,7 @@ internal class PlayerSession internal constructor(
     private var started = false
     private var closed = false
     private var fetchingChapters = false
-    private var isScrubbing = false
+    private var scrubOwner: Any? = null
     private var startupResumeAutoHideActive = false
     private var pendingResumeHint: PendingResumeHint? = null
     private var previousVideoKey = videoMediaId(initialVideo)
@@ -269,12 +270,14 @@ internal class PlayerSession internal constructor(
 
     fun onStop() {
         if (closed) return
+        clearScrub()
         controller.checkpointProgress()
         controller.onEnterBackground(allowBackgroundPlayback = backgroundPlayback)
     }
 
     fun onConfigurationChanged(landscape: Boolean) {
         ui.onConfigurationChanged(landscape)
+        clearScrub()
         syncUnlockButtonAutoHide()
     }
 
@@ -285,6 +288,7 @@ internal class PlayerSession internal constructor(
     fun close() {
         if (closed) return
         closed = true
+        clearScrub()
         controller.checkpointProgress()
         cancelAllJobs()
         controller.release()
@@ -292,6 +296,7 @@ internal class PlayerSession internal constructor(
 
     fun selectVideo(target: VideoItem) {
         if (closed || target.isSameVideo(activeVideo)) return
+        clearScrub()
         selectJob?.cancel()
         selectJob = scope.launch {
             val problem = checkAndHandlePlayability(target, removeFromControllerQueue = true)
@@ -322,18 +327,61 @@ internal class PlayerSession internal constructor(
         syncControlsAutoHide()
     }
 
-    fun onScrubbingChanged(scrubbing: Boolean) {
-        if (closed || isScrubbing == scrubbing) return
-        isScrubbing = scrubbing
-        if (scrubbing) {
-            startupResumeAutoHideActive = false
-            dismissResumeHint()
-        }
+    /** 进入拖动：owner 决定谁有权更新和结束本次 scrub，后来的 owner 直接接管。 */
+    fun beginScrub(
+        owner: Any,
+        targetMs: Long,
+    ) {
+        if (closed) return
+        scrubOwner = owner
+        startupResumeAutoHideActive = false
+        dismissResumeHint()
+        updateScrubPreview(owner, targetMs)
         syncControlsLifecycle()
+    }
+
+    fun updateScrubPreview(
+        owner: Any,
+        targetMs: Long,
+    ) {
+        if (closed || scrubOwner !== owner) return
+        ui.onScrubPreviewChanged(clampScrubTargetMs(targetMs))
+    }
+
+    /** commitMs 为 null 表示取消；只有 owner 匹配的结束调用才生效。 */
+    fun finishScrub(
+        owner: Any,
+        commitMs: Long?,
+    ) {
+        if (closed || scrubOwner !== owner) return
+        scrubOwner = null
+        ui.onScrubPreviewChanged(null)
+        if (commitMs != null) {
+            seekTo(commitMs)
+        } else {
+            syncControlsLifecycle()
+        }
+    }
+
+    private fun clearScrub() {
+        if (scrubOwner == null && ui.scrubPreviewMs == null) return
+        scrubOwner = null
+        ui.onScrubPreviewChanged(null)
+        if (!closed) syncControlsLifecycle()
+    }
+
+    private fun clampScrubTargetMs(positionMs: Long): Long {
+        val durationMs = controller.durationMs(activeVideo.durationMs)
+        return if (durationMs > 0L) {
+            positionMs.coerceIn(0L, durationMs)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
     }
 
     fun openPanel(target: PlaybackPanel) {
         if (closed) return
+        clearScrub()
         startupResumeAutoHideActive = false
         ui.openPanel(target)
         syncControlsLifecycle()
@@ -353,6 +401,7 @@ internal class PlayerSession internal constructor(
 
     fun lock() {
         if (closed) return
+        clearScrub()
         dismissResumeHint()
         ui.lock()
         syncControlsLifecycle()
@@ -571,6 +620,7 @@ internal class PlayerSession internal constructor(
         observerJobs += scope.launch {
             controller.hasPlayerError.collect { hasError ->
                 ui.onPlayerErrorChanged(hasError)
+                if (hasError) clearScrub()
                 syncControlsLifecycle()
                 syncUnlockButtonAutoHide()
             }
@@ -650,6 +700,7 @@ internal class PlayerSession internal constructor(
         }
         previousVideoKey = currentKey
         previousAid = nextVideo.aid
+        clearScrub()
         ui.onVideoChanged(nextOrientation)
         activeSubtitleLines = emptyList()
         activeChapterIndex = -1
