@@ -8,6 +8,7 @@
 |---|---|
 | 扫描、缓存、快照 | 「四个包怎么分工」→「视频是怎么播出来的」第 1–2 步 →「改代码容易踩的坑」第 1 条 |
 | 播放、队列、耳机、前后台 | 「视频是怎么播出来的」第 3 步 →「为什么这样选」→「已知问题与以后再做」 |
+| 播放页手势、单击/双击、横拖、亮度/音量 | 「视频是怎么播出来的」第 5 步 →「为什么这样选」的手势条目 →「改完怎么验证」的手势真机手测清单 |
 | 字幕、章节 | 「视频是怎么播出来的」第 4 步 |
 | 设置、UI、主题 | 「四个包怎么分工」的 `ui` |
 | 构建、测试、发布 | [README](../README.md) 的「构建与检查」 |
@@ -28,8 +29,8 @@ ui (Compose 页面与状态)
 - `ui`：
   - **页面、路由与外观**：五个 Compose 页面（列表、播放、设置、字幕样式、验证）；路由和系统栏外观写在 `MainActivity`。由 `AppearanceSettings` 持久化主题与列表标签偏好，`AppTheme` 负责主题解析与应用。
   - **首页列表展示**：`LibraryLabelMode.forSort` 在按文件大小排序时临时显示大小，其他排序沿用用户偏好（默认画质），不回写设置。画质只在组行展示首个非空值，成员行不重复标注；大小模式下组行显示总大小，成员行在时长下方显示各自大小。标签模式不参与筛选、分组和播放队列构建。
-  - **状态与编排**：首页由 `ListState` 承载列表与缓存交互；播放页由 `PlayerSession` 统一承载会话编排、控制栏自动隐藏和设置双向同步，内部持有 `PlayerState` 与 `PlayerController`。
-  - **播放页组件**：`PlayerScreen` 按「纯视频 `PlayerView`（禁用内置控制器）→ 叠加层 `SubtitleOverlay` → 控件与交互层」三层组织，并传递底栏实测避让高度；`PlayerBottomBar` 是纯 Compose 底部控制栏与章节分段进度条；`PlayerPanels` 承载各弹窗面板。
+  - **状态与编排**：首页由 `ListState` 承载列表与缓存交互；播放页由 `PlayerSession` 统一承载会话编排、控制栏自动隐藏和设置双向同步，内部持有 `PlayerState` 与 `PlayerController`。拖动预览 `scrubPreviewMs` 由 `PlayerState` 保存，`PlayerSession` 用 owner token 决定谁有权结束拖动，底栏和全屏手势共用同一份预览。
+  - **播放页组件**：`PlayerScreen` 按「纯视频 `PlayerView`（禁用内置控制器）→ 叠加层 `SubtitleOverlay` → 控件与交互层」三层组织，并传递底栏实测避让高度；`PlayerGestureLayer` 属于第三层（控件与交互层），原位替换旧的全屏 tap catcher，不是新增的第四视觉层；`PlayerGesture.kt` 是纯 Kotlin 手势仲裁器，`PlayerDeviceControls` 收口窗口亮度与媒体音量；`PlayerBottomBar` 是纯 Compose 底部控制栏与章节分段进度条；`PlayerPanels` 承载各弹窗面板。
 
 ## 视频是怎么播出来的
 
@@ -53,9 +54,17 @@ ui (Compose 页面与状态)
    - **字幕**：进入播放页后，`CacheRepository.loadSubtitles` 读取并解析本地 `subtitles/*.subtitle`；不自动联网，不拖慢起播。
    - **章节**：`CacheRepository.loadChapters` 读取本地独立缓存 `chapters.json`。用户可在播放页更多菜单手动「拉取章节 / 重新拉取章节 / 清除章节」；`BiliChapterClient` 单次请求 `/x/player/v2`，只保留 `view_points` 中 `type == 2` 的官方章节，落盘到 `ChapterStore` 后离线复用。
    - **章节 UI**：`PlayerBottomBar` 在进度条上画章节分段刻度，拖动时实时预览章节标题；横屏把当前章节入口放在底栏按钮行中间空位，竖屏放在进度条正上方，点击打开章节面板一键跳转。
+5. **全屏手势：单击、双击、快进/快退、横拖、亮度与音量**
+   - **仲裁规则集中在一处**：`PlayerGesture.kt` 的 `PlayerGestureMachine` 是纯 Kotlin 状态机，只消费按下/移动/抬起/取消和视口尺寸，输出 `Tap`、`DoubleTap`、`DragStarted`、`DragDelta`、`DragEnded`、`DragCancelled` 六种意图。滑过 slop 后一次性锁轴，`|dx| >= |dy|` 为水平；第二根手指会取消当前手势；第二次按下会取消待定的单击，第二指随后过 slop 则转为拖动，避免“既拖动又 toggleControls”的竞态。
+   - **单击与双击**：单击在双击窗口（平台默认 300ms）结束后切换控制栏；双击左/右半屏复用 `PlayerController.seekBack/seekForward` 的增量，不另写秒数常量。
+   - **横拖**：整屏宽约等于视频时长的 1/10，限制在 15 秒到 10 分钟；拖动期间只更新 `scrubPreviewMs`，抬手提交一次 `session.seekTo`，不逐帧 seek。
+   - **竖拖**：左半屏亮度、右半屏音量；亮度锚点优先窗口覆盖值，否则取系统手动亮度（参考 B 站客户端移植实现的观察，属于设计选择，不判断自动亮度模式），目标 clamp 到 `[0.02, 1]`；音量走 `STREAM_MUSIC`、`flags=0`。退出播放页时把进入时的窗口亮度原值（含 `-1`）写回，避免泄漏到列表/设置页。
+   - **共享拖动预览**：底栏和全屏手势都把预览写入 `PlayerState.scrubPreviewMs`；`PlayerSession` 用 owner token 保证只有发起者能结束拖动，底栏销毁时不会清掉全屏手势的 `isScrubbing`。底栏可见时显示底栏预览胶囊，隐藏时显示手势层中央胶囊。
 
 ## 为什么这样选
 
+- **手势仲裁用纯状态机，不混用 Compose 内置 detector**：`detectTapGestures` 在等待第二次点击时会被拖拽取消，随后回落到第一次 up 触发 `onTap`；把单击、双击、横拖、竖拖放进一个 JVM 可测的 `PlayerGestureMachine`，既不依赖 Compose 回调时序，也能用单测锁住“第二次按下取消单击、第二指过 slop 转为拖动”这类不变量。
+- **手势不内联进 PlayerScreen，也不单独做 Controller**：本轮曾考虑把仲裁写回约 640 行的 `PlayerScreen`，但 Compose 回调里会混入业务判断、无法 JVM 单测；也考虑过专用 `PlayerGestureController` + Actions/Anchors，但那是浅层接口，只会把 `PlayerSession`/`PlayerController` 再暴露一遍。保留纯 Kotlin `PlayerGestureMachine` + 薄桥接。
 - **直接用 Media3 播 fMP4，不集成 ffmpeg**：真机实测过，B 站手机端缓存的 `.m4s` 本身就是标准单轨 fragmented MP4（没有 PC 版开头的 9 字节前缀），`FragmentedMp4Extractor` 原生就能播、能拖动进度。引入 ffmpeg 只会增大 APK 体积并多出中间文件。
 - **SAF 优先，暂缓 Shizuku（2026-11-24 决策）**：Android 12 MIUI 下 `ACTION_OPEN_DOCUMENT_TREE` 配合 `EXTRA_INITIAL_URI` 能拿到重启仍有效的持久授权。`MANAGE_EXTERNAL_STORAGE` 也读不了其他应用的 `Android/data`；而 Shizuku 没有文件系统 API，兜底得自建 `UserService` 再经 `ParcelFileDescriptor` 转发给 Media3，复杂度远超当前收益，因此暂不集成。以后真要支持 Android 13+ 时再补。
 - **保持依赖极简**：App 只有五个页面，不引入 Hilt、Room、Retrofit、Navigation，代码里也不使用 `ViewModel`（靠 `remember` 传参即可）；XML 主题只用 AppCompat。
@@ -93,6 +102,8 @@ download/<aid>/c_<cid>/
 - AV1 直接交系统解码器，部分设备会走软解；DRM 内容只在播放前拦截提示，不解密。
 - 前台与后台共用单一 `PlaybackService`（换取切换「后台播放」无闪烁、无双引擎分叉），因此关闭「后台播放」时系统通知区仍可能保留媒体卡片，切后台暂停后若在卡片上手动点播放会在后台继续出声；MIUI 省电策略/自启动限制属于系统级约束，极端内存压力下仍可能被系统回收。
 - 屏幕常亮绑定 `PlayerController.isPlaying`：Media3 在缓冲期间会短暂报告 `isPlaying == false`，若缓冲时间超过系统息屏超时，屏幕仍可能熄灭。本地播放缓冲罕见，暂不改为 `isPlaying || isBuffering`。
+- 亮度手势参考 B 站客户端移植实现的观察（2026-12 阅读 [bilibili-linux-android](https://github.com/xlzhen-940218/bilibili-linux-android) 的 `PlayerActivity` 手势实现）：自动亮度开启时仍以系统手动亮度值作为起点，第一次拖动可能跳一下；不读取 `SCREEN_BRIGHTNESS_MODE`，也不提供关闭该行为的开关。该结论未在其他 OEM/系统版本复测。
+- 全屏手势没有做系统手势边缘排除；从屏幕左右边缘起手时，系统返回手势可能抢走事件，需要真机验证后再决定是否加 `systemGestureExclusionRects` 或边缘死区。
 
 **架构债与顺带发现（按需随新功能演进，不提前重构；当前总追踪 `#9`）**
 
@@ -107,11 +118,18 @@ download/<aid>/c_<cid>/
   - **计时测试依赖真实 `delay`**：`PlayerSessionTest` 的续播提示、控制栏、解锁按钮超时测试使用真实 `delay` + 固定超时，慢速 CI/真机可能抖动；后续可引入 `TestDispatcher` / 虚拟时钟（B 级改造）。
   - **`ListStateRefreshTest` 直接操作 `titleSearch`**：测试直接使用与 UI 相同的公开 Compose `TextFieldState`，未走 `ListState` 的搜索入口；当前可接受，后续若要解耦可加程序化搜索接缝。
   - **`Player.Commands` 在纯 JVM 单测不可用**：`PlayerControllerTest` 的伪实现用 `Set<Int>` 表示命令集合，因为 `Player.Commands` 静态初始化在纯 JVM 单测会抛 `ExceptionInInitializerError`；androidTest 仍可用 `Player.Commands`。
+  - **手势桥接层没有可运行检查**：`PlayerGestureMachine` 的规则有 JVM 单测覆盖，但 `PlayerGestureLayer` 的 `awaitEachGesture` 消费、第二指排水、越界 clamp、dispose 释放只能真机手测；项目没有引入 `ui-test-junit4`，暂不新增依赖。
+  - **`scrubPreviewMs` 与 `scrubOwner` 的清理耦合**：两者必须一起清，否则 `isScrubbing` 会永久为真、时间线轮询停摆。当前由 `PlayerSession.clearScrub()` 在切集、错误、退出、锁定、打开面板时统一处理，`PlayerState` 不单独清预览；后续新增拖动来源时要沿用 owner token。
+  - **`PlayerScreen` 体量**：已约 640 行，聚合视频层、字幕层、手势层、顶栏、底栏、侧按钮、面板、锁屏与生命周期装配；后续继续加交互前应先把顶栏/续播提示/侧按钮/锁屏抽成独立 composable。
+  - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，双击确认和横拖提交无法区分成功与失败；本次保持静默，登记为限制。
+  - **`ScrubPreviewChip` 跨文件复用**：从 `PlayerBottomBar` 的 private 放宽为 internal，底栏与手势层共享同一个视觉组件；后续若出现更多预览入口，可考虑抽到独立的播放预览文件。
+  - **手势边界细节**：未建模 `doubleTapMinTime`（40ms）、未给反馈加 live region、旋转时靠 `pointerInput` 的 size key 重启来取消旧手势；这些见「改完怎么验证」的「手势真机手测」清单，暂不提前加复杂度。
+  - **顺带发现（只记录不修）**：`PlayerPanels.kt:429` 直接调用 `session.ui.dismissPanel()`，绕过 `PlayerSession.dismissPanel()` 的 `syncControlsLifecycle()`；与手势无关，后续可统一入口。
 
 **以后再做（当前未实现）**
 
 - 多画质（多 `qn`）切换（目前 `SafCacheSource` 只取首个非 `subtitles` 目录，也没有多流模型和切换界面）。
-- 弹幕，以及双击和亮度/音量手势。
+- 弹幕。
 
 ## 改完怎么验证
 
@@ -121,6 +139,21 @@ download/<aid>/c_<cid>/
 |---|---|
 | 扫描、快照、DRM 预检 | `EntryJsonAndScanStoreTest`（androidTest） |
 | 播放器、队列、耳机 | `PlayerControllerTest`（test）、`PlayerControllerPlayTest`、`PlayerSessionTest`（androidTest） |
+| 播放页手势、亮度/音量 | `PlayerGestureTest`、`PlayerDeviceControlsTest`（test）、`PlayerSessionTest`（androidTest） |
 | 字幕、章节、合集 | `BiliSubtitleParserTest`、`BiliChapterAndStoreTest`、`BiliCollectionAndStoreTest`（test） |
 | 主题、外观偏好与列表标签 | `AppThemeTest`、`AppearanceSettingsTest`（test）、`LibraryLabelModeTest`（androidTest） |
 | UI 分组、排序、筛选、大小格式化 | `LibraryGroupTest`、`FileSizeFormatTest`（test）、`LibrarySortTest`、`LibraryFilterTest`、`ListStateFilterTest`（androidTest） |
+
+### 手势真机手测（桥接层无 UI 测试）
+
+`PlayerGestureLayer` 的 pointer 事件消费、第二指排水、旋转取消和反馈 UI 没有 Compose UI 测试；改手势或拖动所有权时必须按下面走一遍：
+
+1. 单击视频区：控制栏在约一个双击窗口（平台默认 300ms）后才切换；窗口内第二次点击不提前触发切换。
+2. 双击左/右半屏：按底栏同款 `seekBack/seekForward` 增量跳转，中央显示 `−N 秒` / `+N 秒`；未过 slop 的第二次点击才发双击。
+3. 横拖：只出现预览（底栏可见时在进度条上方，隐藏时在中央），抬手提交一次；第二指按下或旋转时取消且不 seek。
+4. 左半屏竖拖亮度、右半屏竖拖音量，向上增大；松手后指示器约 600ms 消失。
+5. 锁定态：`PlayerGestureLayer` 不组合，所有手势不生效；点画面只唤出解锁按钮。
+6. 无障碍 `onClick`：读屏点击直接切换控制栏，不经过 300ms 双击窗口。
+7. 退出播放页：窗口亮度恢复进入时的原值（含 `-1`）。
+8. 音量固定时显示“不可调”；勿扰拒绝时数值保持不变（静默），不要误报成功。
+9. 观察记录：从屏幕左右边缘起手是否被系统返回手势抢走；自动亮度下第一次亮度拖动是否跳变。不同 OEM/系统可能没有确定结论，记录设备和系统版本。
