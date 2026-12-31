@@ -106,7 +106,9 @@ download/<aid>/c_<cid>/
 - 亮度手势参考 B 站客户端移植实现的观察（2026-12 阅读 [bilibili-linux-android](https://github.com/xlzhen-940218/bilibili-linux-android) 的 `PlayerActivity` 手势实现）：自动亮度开启时仍以系统手动亮度值作为起点，第一次拖动可能跳一下；不读取 `SCREEN_BRIGHTNESS_MODE`，也不提供关闭该行为的开关。该结论未在其他 OEM/系统版本复测。
 - 全屏手势没有做系统手势边缘排除；从屏幕左右边缘起手时，系统返回手势可能抢走事件，需要真机验证后再决定是否加 `systemGestureExclusionRects` 或边缘死区。
 
-**架构债与顺带发现（按需随新功能演进，不提前重构；当前总追踪 `#9`）**
+**架构债与顺带发现（按需随新功能演进，不提前重构；`#9` 是两处模块接缝的总追踪，`#21`/`#22`/`#24` 是拆出的专项，其余为下面的内联观察）**
+
+> **2026-12-31 对账**：`#9` 提出的两处接缝已基本落地——快照读写与 `IOException` 容错已收进 `CacheRepository`（`ScanResultStore` 仅在其内部构造，UI 只经 `loadSavedVideos`/`saveVideos`/`scan` 等入口访问），播放会话的控制器↔状态协调已收进约 932 行的 `PlayerSession`，`PlayerScreen` 从约 1260 行降到约 645 行、剩余主要是平台接线与展示组件。因此不再按 `#9` 原文做大重构；未完成的具体项由 `#21`/`#22`/`#24` 与下面的内联条目承接。
 
 - **顺带发现与观察项（现状可接受，暂不提前重构）**：
   - **`CacheRepository` 职责观察（`#21`）**：已收拢本地扫描/预检/字幕、合集（`BiliCollectionClient` / `CollectionStore`）与章节（`BiliChapterClient` / `ChapterStore`）三类职责；当前体量仍克制，保持单一入口不提前拆分，后续再叠加弹幕或评论等远端能力前需评估拆分。
@@ -119,10 +121,10 @@ download/<aid>/c_<cid>/
   - **计时测试依赖真实 `delay`**：`PlayerSessionTest` 的续播提示、控制栏、解锁按钮超时测试使用真实 `delay` + 固定超时，慢速 CI/真机可能抖动；后续可引入 `TestDispatcher` / 虚拟时钟（B 级改造）。
   - **`ListStateRefreshTest` 直接操作 `titleSearch`**：测试直接使用与 UI 相同的公开 Compose `TextFieldState`，未走 `ListState` 的搜索入口；当前可接受，后续若要解耦可加程序化搜索接缝。
   - **`Player.Commands` 在纯 JVM 单测不可用**：`PlayerControllerTest` 的伪实现用 `Set<Int>` 表示命令集合，因为 `Player.Commands` 静态初始化在纯 JVM 单测会抛 `ExceptionInInitializerError`；androidTest 仍可用 `Player.Commands`。
-  - **手势桥接层没有可运行检查**：`PlayerGestureMachine` 的规则有 JVM 单测覆盖，但 `PlayerGestureLayer` 的 `awaitEachGesture` 消费、第二指排水、越界 clamp、dispose 释放只能真机手测；项目没有引入 `ui-test-junit4`，暂不新增依赖。
+  - **手势桥接层没有可运行检查**：`PlayerGestureMachine` 的规则有 JVM 单测覆盖，双击后“播放/暂停 + 唤出控制栏”的 Session 契约也有 `PlayerSessionTest`（androidTest）覆盖；但 `PlayerGestureLayer` 的 `awaitEachGesture` 消费、第二指排水、越界 clamp、dispose 释放，以及“意图 → Session 调用”的桥接映射本身仍只能真机手测；项目没有引入 `ui-test-junit4`，暂不新增依赖。
   - **`scrubPreviewMs` 与 `scrubOwner` 的清理耦合**：两者必须一起清，否则 `isScrubbing` 会永久为真、时间线轮询停摆。当前由 `PlayerSession.clearScrub()` 在切集、错误、退出、锁定、打开面板时统一处理，`PlayerState` 不单独清预览；后续新增拖动来源时要沿用 owner token。
-  - **`PlayerScreen` 体量**：已约 640 行，聚合视频层、字幕层、手势层、顶栏、底栏、侧按钮、面板、锁屏与生命周期装配；后续继续加交互前应先把顶栏/续播提示/侧按钮/锁屏抽成独立 composable。
-  - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，横拖提交与底栏快进/快退无法区分成功与失败；本次保持静默，登记为限制。
+  - **`PlayerScreen` 体量**：已从 `#9` 记录时的约 1260 行降到约 645 行，控制器↔状态的时序协调已移入 `PlayerSession`，本文件主要聚合视频层、字幕层、手势层、顶栏、底栏、侧按钮、面板、锁屏与平台/生命周期接线；后续继续加展示交互前，可再把顶栏/续播提示/侧按钮/锁屏抽成独立 composable（纯 UI 拆分，不再是 `#9` 所说的协调层重构）。
+  - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，横拖提交与底栏快进/快退无法区分成功与失败；目前保持静默，登记为限制。
   - **`ScrubPreviewChip` 跨文件复用**：从 `PlayerBottomBar` 的 private 放宽为 internal，底栏与手势层共享同一个视觉组件；后续若出现更多预览入口，可考虑抽到独立的播放预览文件。
   - **手势边界细节**：未建模 `doubleTapMinTime`（40ms）、未给反馈加 live region、旋转时靠 `pointerInput` 的 size key 重启来取消旧手势；这些见「改完怎么验证」的「手势真机手测」清单，暂不提前加复杂度。
   - **顺带发现（只记录不修）**：`PlayerPanels.kt:429` 直接调用 `session.ui.dismissPanel()`，绕过 `PlayerSession.dismissPanel()` 的 `syncControlsLifecycle()`；与手势无关，后续可统一入口。
