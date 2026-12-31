@@ -384,6 +384,32 @@ class PlayerSessionTest {
     }
 
     @Test
+    fun togglePlayPauseRevealsControlsWhenTheyWereHidden() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            scope = this,
+            player = FakeSessionPlayer(),
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            assertTrue(session.ui.controlsVisible)
+
+            // 控制栏自动隐藏后，全屏手势双击发起播放/暂停切换，必须把控制栏唤回
+            session.toggleControls()
+            assertFalse(session.ui.controlsVisible)
+
+            session.togglePlayPause()
+            assertTrue(session.ui.controlsVisible)
+            assertTrue(session.controller.shouldShowPlayButton.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun scrubPreviewHasSingleOwnerAndClampsToVideoDuration() = runBlocking {
         val v1 = video(aid = "a_1", cid = "c_1")
         val session = createSession(

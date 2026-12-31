@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
-/** 触摸点所在的屏幕半区；双击左右和亮度/音量竖直手势共用。 */
+/** 触摸点所在的屏幕半区；亮度/音量竖直手势按起手半区分配，双击不区分半区。 */
 internal enum class GestureSide {
     Left,
     Right,
@@ -29,7 +29,7 @@ internal enum class GestureAxis {
 internal sealed interface PlayerGestureIntent {
     data object Tap : PlayerGestureIntent
 
-    data class DoubleTap(val side: GestureSide) : PlayerGestureIntent
+    data object DoubleTap : PlayerGestureIntent
 
     data class DragStarted(val kind: GestureDragKind) : PlayerGestureIntent
 
@@ -65,7 +65,6 @@ internal class PlayerGestureMachine(
         data class TrackingSecond(
             val downX: Float,
             val downY: Float,
-            val side: GestureSide,
             val widthPx: Float,
             val heightPx: Float,
         ) : Phase
@@ -96,7 +95,6 @@ internal class PlayerGestureMachine(
                     Phase.TrackingSecond(
                         downX = xPx,
                         downY = yPx,
-                        side = resolveGestureSide(xPx, widthPx),
                         widthPx = widthPx,
                         heightPx = heightPx,
                     )
@@ -158,7 +156,7 @@ internal class PlayerGestureMachine(
     }
 
     fun onPointerUp() {
-        when (val current = phase) {
+        when (phase) {
             is Phase.TrackingFirst -> {
                 phase = Phase.AwaitingSecond
                 scheduleTapTimeout()
@@ -166,7 +164,7 @@ internal class PlayerGestureMachine(
 
             is Phase.TrackingSecond -> {
                 phase = Phase.Idle
-                emit(PlayerGestureIntent.DoubleTap(current.side))
+                emit(PlayerGestureIntent.DoubleTap)
             }
 
             is Phase.Dragging -> {

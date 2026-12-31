@@ -19,15 +19,15 @@ class PlayerGestureTest {
     }
 
     @Test
-    fun doubleTapUsesSecondDownSideAndSuppressesSingleTap() {
+    fun doubleTapFiresOnceWithoutSideAndSuppressesSingleTap() {
         val harness = Harness()
         harness.tap(200f, 300f)
         harness.tap(800f, 300f)
 
-        assertEquals(listOf(PlayerGestureIntent.DoubleTap(GestureSide.Right)), harness.intents)
+        assertEquals(listOf(PlayerGestureIntent.DoubleTap), harness.intents)
         assertTrue(harness.timeoutCanceled)
         harness.fireTimeout()
-        assertEquals(listOf(PlayerGestureIntent.DoubleTap(GestureSide.Right)), harness.intents)
+        assertEquals(listOf(PlayerGestureIntent.DoubleTap), harness.intents)
     }
 
     @Test

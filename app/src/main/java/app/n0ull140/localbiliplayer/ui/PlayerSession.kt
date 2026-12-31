@@ -439,6 +439,8 @@ internal class PlayerSession internal constructor(
         if (closed) return
         startupResumeAutoHideActive = false
         controller.togglePlayPause()
+        // 全屏手势可能在控制栏隐藏时发起切换：统一唤出，让暂停/播放结果可见并留下恢复入口。
+        ui.showControls()
         syncControlsLifecycle()
     }
 

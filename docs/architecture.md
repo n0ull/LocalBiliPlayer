@@ -8,7 +8,7 @@
 |---|---|
 | 扫描、缓存、快照 | 「四个包怎么分工」→「视频是怎么播出来的」第 1–2 步 →「改代码容易踩的坑」第 1 条 |
 | 播放、队列、耳机、前后台 | 「视频是怎么播出来的」第 3 步 →「为什么这样选」→「已知问题与以后再做」 |
-| 播放页手势、单击/双击、横拖、亮度/音量 | 「视频是怎么播出来的」第 5 步 →「为什么这样选」的手势条目 →「改完怎么验证」的手势真机手测清单 |
+| 播放页手势、单击显隐控制栏、双击播放/暂停、横拖、亮度/音量 | 「视频是怎么播出来的」第 5 步 →「为什么这样选」的手势条目 →「改完怎么验证」的手势真机手测清单 |
 | 字幕、章节 | 「视频是怎么播出来的」第 4 步 |
 | 设置、UI、主题 | 「四个包怎么分工」的 `ui` |
 | 构建、测试、发布 | [README](../README.md) 的「构建与检查」 |
@@ -54,9 +54,9 @@ ui (Compose 页面与状态)
    - **字幕**：进入播放页后，`CacheRepository.loadSubtitles` 读取并解析本地 `subtitles/*.subtitle`；不自动联网，不拖慢起播。
    - **章节**：`CacheRepository.loadChapters` 读取本地独立缓存 `chapters.json`。用户可在播放页更多菜单手动「拉取章节 / 重新拉取章节 / 清除章节」；`BiliChapterClient` 单次请求 `/x/player/v2`，只保留 `view_points` 中 `type == 2` 的官方章节，落盘到 `ChapterStore` 后离线复用。
    - **章节 UI**：`PlayerBottomBar` 在进度条上画章节分段刻度，拖动时实时预览章节标题；横屏把当前章节入口放在底栏按钮行中间空位，竖屏放在进度条正上方，点击打开章节面板一键跳转。
-5. **全屏手势：单击、双击、快进/快退、横拖、亮度与音量**
+5. **全屏手势：单击、双击播放/暂停、横拖进度、亮度与音量**
    - **仲裁规则集中在一处**：`PlayerGesture.kt` 的 `PlayerGestureMachine` 是纯 Kotlin 状态机，只消费按下/移动/抬起/取消和视口尺寸，输出 `Tap`、`DoubleTap`、`DragStarted`、`DragDelta`、`DragEnded`、`DragCancelled` 六种意图。滑过 slop 后一次性锁轴，`|dx| >= |dy|` 为水平；第二根手指会取消当前手势；第二次按下会取消待定的单击，第二指随后过 slop 则转为拖动，避免“既拖动又 toggleControls”的竞态。
-   - **单击与双击**：单击在双击窗口（平台默认 300ms）结束后切换控制栏；双击左/右半屏复用 `PlayerController.seekBack/seekForward` 的增量，不另写秒数常量。
+   - **单击与双击**：单击在双击窗口（平台默认 300ms）结束后切换控制栏；双击不区分半区，与底栏播放键一样调用 `PlayerSession.togglePlayPause()`，由后者统一走 `PlayerController.togglePlayPause()`（含播完重播）并唤出控制栏，让控制栏隐藏时的暂停/恢复仍有可见反馈。双击不再承担快进/快退：按固定增量快进/快退只保留底栏按钮与耳机映射，连续进度跳转由横拖与进度条负责。
    - **横拖**：整屏宽约等于视频时长的 1/10，限制在 15 秒到 10 分钟；拖动期间只更新 `scrubPreviewMs`，抬手提交一次 `session.seekTo`，不逐帧 seek。
    - **竖拖**：左半屏亮度、右半屏音量；亮度锚点优先窗口覆盖值，否则取系统手动亮度（参考 B 站客户端移植实现的观察，属于设计选择，不判断自动亮度模式），目标 clamp 到 `[0.02, 1]`；音量走 `STREAM_MUSIC`、`flags=0`。退出播放页时把进入时的窗口亮度原值（含 `-1`）写回，避免泄漏到列表/设置页。
    - **共享拖动预览**：底栏和全屏手势都把预览写入 `PlayerState.scrubPreviewMs`；`PlayerSession` 用 owner token 保证只有发起者能结束拖动，底栏销毁时不会清掉全屏手势的 `isScrubbing`。底栏可见时显示底栏预览胶囊，隐藏时显示手势层中央胶囊。
@@ -65,6 +65,7 @@ ui (Compose 页面与状态)
 
 - **手势仲裁用纯状态机，不混用 Compose 内置 detector**：`detectTapGestures` 在等待第二次点击时会被拖拽取消，随后回落到第一次 up 触发 `onTap`；把单击、双击、横拖、竖拖放进一个 JVM 可测的 `PlayerGestureMachine`，既不依赖 Compose 回调时序，也能用单测锁住“第二次按下取消单击、第二指过 slop 转为拖动”这类不变量。
 - **手势不内联进 PlayerScreen，也不单独做 Controller**：本轮曾考虑把仲裁写回约 640 行的 `PlayerScreen`，但 Compose 回调里会混入业务判断、无法 JVM 单测；也考虑过专用 `PlayerGestureController` + Actions/Anchors，但那是浅层接口，只会把 `PlayerSession`/`PlayerController` 再暴露一遍。保留纯 Kotlin `PlayerGestureMachine` + 薄桥接。
+- **双击只做播放/暂停，不再按半屏快进/快退（2026-12-31 调整）**：旧设计让 `DoubleTap` 携带半区，在桥接层映射到 `seekBack/seekForward` 并维护中央秒数胶囊；但固定增量跳转已有底栏步进按钮（和耳机映射），连续进度跳转已有横拖预览，双击 seek 是第三条重复入口，还迫使意图携带只服务于它的半区参数与瞬时反馈状态。收敛后 `DoubleTap` 无参数，桥接层只调一次 `togglePlayPause()`；“隐藏控制栏时切换播放要唤出控制栏”是播放动作自身的可见性契约，因此放在 `PlayerSession.togglePlayPause()` 内，而不是让手势桥接层再编排一次 `toggleControls()`。
 - **直接用 Media3 播 fMP4，不集成 ffmpeg**：真机实测过，B 站手机端缓存的 `.m4s` 本身就是标准单轨 fragmented MP4（没有 PC 版开头的 9 字节前缀），`FragmentedMp4Extractor` 原生就能播、能拖动进度。引入 ffmpeg 只会增大 APK 体积并多出中间文件。
 - **SAF 优先，暂缓 Shizuku（2026-11-24 决策）**：Android 12 MIUI 下 `ACTION_OPEN_DOCUMENT_TREE` 配合 `EXTRA_INITIAL_URI` 能拿到重启仍有效的持久授权。`MANAGE_EXTERNAL_STORAGE` 也读不了其他应用的 `Android/data`；而 Shizuku 没有文件系统 API，兜底得自建 `UserService` 再经 `ParcelFileDescriptor` 转发给 Media3，复杂度远超当前收益，因此暂不集成。以后真要支持 Android 13+ 时再补。
 - **保持依赖极简**：App 只有五个页面，不引入 Hilt、Room、Retrofit、Navigation，代码里也不使用 `ViewModel`（靠 `remember` 传参即可）；XML 主题只用 AppCompat。
@@ -121,7 +122,7 @@ download/<aid>/c_<cid>/
   - **手势桥接层没有可运行检查**：`PlayerGestureMachine` 的规则有 JVM 单测覆盖，但 `PlayerGestureLayer` 的 `awaitEachGesture` 消费、第二指排水、越界 clamp、dispose 释放只能真机手测；项目没有引入 `ui-test-junit4`，暂不新增依赖。
   - **`scrubPreviewMs` 与 `scrubOwner` 的清理耦合**：两者必须一起清，否则 `isScrubbing` 会永久为真、时间线轮询停摆。当前由 `PlayerSession.clearScrub()` 在切集、错误、退出、锁定、打开面板时统一处理，`PlayerState` 不单独清预览；后续新增拖动来源时要沿用 owner token。
   - **`PlayerScreen` 体量**：已约 640 行，聚合视频层、字幕层、手势层、顶栏、底栏、侧按钮、面板、锁屏与生命周期装配；后续继续加交互前应先把顶栏/续播提示/侧按钮/锁屏抽成独立 composable。
-  - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，双击确认和横拖提交无法区分成功与失败；本次保持静默，登记为限制。
+  - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，横拖提交与底栏快进/快退无法区分成功与失败；本次保持静默，登记为限制。
   - **`ScrubPreviewChip` 跨文件复用**：从 `PlayerBottomBar` 的 private 放宽为 internal，底栏与手势层共享同一个视觉组件；后续若出现更多预览入口，可考虑抽到独立的播放预览文件。
   - **手势边界细节**：未建模 `doubleTapMinTime`（40ms）、未给反馈加 live region、旋转时靠 `pointerInput` 的 size key 重启来取消旧手势；这些见「改完怎么验证」的「手势真机手测」清单，暂不提前加复杂度。
   - **顺带发现（只记录不修）**：`PlayerPanels.kt:429` 直接调用 `session.ui.dismissPanel()`，绕过 `PlayerSession.dismissPanel()` 的 `syncControlsLifecycle()`；与手势无关，后续可统一入口。
@@ -149,7 +150,7 @@ download/<aid>/c_<cid>/
 `PlayerGestureLayer` 的 pointer 事件消费、第二指排水、旋转取消和反馈 UI 没有 Compose UI 测试；改手势或拖动所有权时必须按下面走一遍：
 
 1. 单击视频区：控制栏在约一个双击窗口（平台默认 300ms）后才切换；窗口内第二次点击不提前触发切换。
-2. 双击左/右半屏：按底栏同款 `seekBack/seekForward` 增量跳转，中央显示 `−N 秒` / `+N 秒`；未过 slop 的第二次点击才发双击。
+2. 双击画面任意位置（不区分左右半屏）：切换播放/暂停并唤出控制栏——暂停后底栏常显播放键，再次双击恢复播放后控制栏按约 3.5s 超时自动隐藏；中央不再出现 `−N 秒`/`+N 秒` 或发生跳转；未过 slop 的第二次点击才发双击。
 3. 横拖：只出现预览（底栏可见时在进度条上方，隐藏时在中央），抬手提交一次；第二指按下或旋转时取消且不 seek。
 4. 左半屏竖拖亮度、右半屏竖拖音量，向上增大；松手后指示器约 600ms 消失。
 5. 锁定态：`PlayerGestureLayer` 不组合，所有手势不生效；点画面只唤出解锁按钮。

@@ -55,7 +55,6 @@ internal fun PlayerGestureLayer(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var scrubOwner by remember(session, session.activeVideo) { mutableStateOf<Any?>(null) }
     var deviceFeedback by remember(session, session.activeVideo) { mutableStateOf<DeviceFeedback?>(null) }
-    var seekConfirmation by remember(session, session.activeVideo) { mutableStateOf<String?>(null) }
     var gestureActive by remember(session, session.activeVideo) { mutableStateOf(false) }
     var clearToken by remember(session, session.activeVideo) { mutableIntStateOf(0) }
 
@@ -64,7 +63,6 @@ internal fun PlayerGestureLayer(
         delay(GESTURE_FEEDBACK_LINGER_MS)
         if (!gestureActive) {
             deviceFeedback = null
-            seekConfirmation = null
         }
     }
 
@@ -109,28 +107,13 @@ internal fun PlayerGestureLayer(
                                 when (intent) {
                                     PlayerGestureIntent.Tap -> session.toggleControls()
 
-                                    is PlayerGestureIntent.DoubleTap -> {
-                                        if (state.canSeek) {
-                                            val left = intent.side == GestureSide.Left
-                                            val seconds =
-                                                if (left) {
-                                                    formatSeekIncrementSeconds(session.controller.seekBackIncrementMs())
-                                                } else {
-                                                    formatSeekIncrementSeconds(session.controller.seekForwardIncrementMs())
-                                                }
-                                            if (left) session.seekBack() else session.seekForward()
-                                            seekConfirmation = (if (left) "−" else "+") + "${seconds}秒"
-                                            gestureActive = false
-                                            clearToken++
-                                        }
-                                    }
+                                    PlayerGestureIntent.DoubleTap -> session.togglePlayPause()
 
                                     is PlayerGestureIntent.DragStarted -> {
                                         activeKind = intent.kind
                                         gestureActive = true
                                         clearToken++
                                         deviceFeedback = null
-                                        seekConfirmation = null
                                         when (intent.kind) {
                                             GestureDragKind.Seek -> {
                                                 val duration =
@@ -254,7 +237,6 @@ internal fun PlayerGestureLayer(
                                             session.finishScrub(owner, null)
                                         }
                                         deviceFeedback = null
-                                        seekConfirmation = null
                                         activeKind = null
                                         lastSeekTargetMs = null
                                     }
@@ -308,7 +290,6 @@ internal fun PlayerGestureLayer(
                             session.finishScrub(owner, null)
                         }
                         deviceFeedback = null
-                        seekConfirmation = null
                         gestureActive = false
                     }
                 },
@@ -341,19 +322,6 @@ internal fun PlayerGestureLayer(
                                     0.dp
                                 },
                         ),
-            )
-        }
-        seekConfirmation?.let { text ->
-            Text(
-                text = text,
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                modifier =
-                    Modifier
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xD9202020))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
     }
