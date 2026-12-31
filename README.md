@@ -60,7 +60,9 @@ Release 签名配置见 [keystore.properties.example](keystore.properties.exampl
 
 ## 延伸阅读
 
-准备读代码或动手修改，先看 [docs/architecture.md](docs/architecture.md) 开头的「你要改」表，再读四个包的分工、播放链路、技术取舍、容易踩的坑和当前已知问题。
+- [架构说明](docs/architecture.md)：先看「你要改」表，再读四个包的分工、播放链路和技术取舍。
+- [测试与验证](docs/testing.md)：按改动选测试类，以及手势真机手测清单。
+- [已知问题、限制与架构债](docs/known-issues.md)：平台限制、已知问题、架构债和以后再做。
 
 ## 许可证
 
