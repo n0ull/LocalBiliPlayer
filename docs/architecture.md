@@ -100,6 +100,7 @@ download/<aid>/c_<cid>/
 **已知限制**
 
 - Android 13 起系统封堵了 `Android/data` 子目录的 SAF 授权，当前版本没有 Shizuku 兜底，只能把缓存手动复制到公共目录后再授权。
+- **Android 13+ 媒体通知可能不显示**：`AndroidManifest.xml` 声明了 `POST_NOTIFICATIONS`，但当前没有运行时请求入口。系统未授权时 `PlaybackService` 的前台服务通知不展示，`PlayerSettings.backgroundPlayback` 仍可后台出声，但无法从通知栏控制；若后续支持 Android 13+，需要在设置或验证页补授权请求。
 - AV1 直接交系统解码器，部分设备会走软解；DRM 内容只在播放前拦截提示，不解密。
 - 前台与后台共用单一 `PlaybackService`（换取切换「后台播放」无闪烁、无双引擎分叉），因此关闭「后台播放」时系统通知区仍可能保留媒体卡片，切后台暂停后若在卡片上手动点播放会在后台继续出声；MIUI 省电策略/自启动限制属于系统级约束，极端内存压力下仍可能被系统回收。
 - 屏幕常亮绑定 `PlayerController.isPlaying`：Media3 在缓冲期间会短暂报告 `isPlaying == false`，若缓冲时间超过系统息屏超时，屏幕仍可能熄灭。本地播放缓冲罕见，暂不改为 `isPlaying || isBuffering`。
