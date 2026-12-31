@@ -5,7 +5,7 @@
 <h1 align="center">LocalBiliPlayer</h1>
 
 <p align="center">
-  Android 12+（<code>minSdk 31</code>）本地 B 站缓存播放器；支持按 UP 主、画质、横竖屏、时长筛选，支持字幕与倍速。
+  Android 12+（<code>minSdk 31</code>）本地 B 站缓存播放器；支持按 UP 主、画质、横竖屏、时长筛选，支持手势、字幕与倍速。
 </p>
 
 ## 为什么有这个
