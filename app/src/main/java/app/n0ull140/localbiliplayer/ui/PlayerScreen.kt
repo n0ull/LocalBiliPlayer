@@ -149,6 +149,10 @@ internal fun PlayerScreen(
             }
         }
     }
+    val deviceControls = remember(activity) { activity?.let(::AndroidPlayerDeviceControls) }
+    DisposableEffect(deviceControls) {
+        onDispose { deviceControls?.restoreBrightness() }
+    }
 
     LaunchedEffect(session) {
         session.start()
@@ -241,12 +245,10 @@ internal fun PlayerScreen(
 
         // 第 3 层：播放控件与交互承接层。
         if (state.canToggleControls) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(session) {
-                        detectTapGestures { session.toggleControls() }
-                    },
+            PlayerGestureLayer(
+                session = session,
+                deviceControls = deviceControls,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 

@@ -34,7 +34,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -90,21 +89,22 @@ internal fun PlayerBottomBar(
     val rewindSeconds = formatSeekIncrementSeconds(controller.seekBackIncrementMs())
     val forwardSeconds = formatSeekIncrementSeconds(controller.seekForwardIncrementMs())
 
-    var scrubbingPositionMs by remember(session.activeVideo) { mutableStateOf<Long?>(null) }
+    val scrubOwner = remember(session, session.activeVideo) { Any() }
+    val scrubPreviewMs = state.scrubPreviewMs
     DisposableEffect(session, session.activeVideo) {
         onDispose {
-            session.onScrubbingChanged(false)
+            session.finishScrub(scrubOwner, null)
         }
     }
 
-    val displayedPositionMs = scrubbingPositionMs ?: positionMs
+    val displayedPositionMs = scrubPreviewMs ?: positionMs
     val density = LocalDensity.current
 
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val activeScrubMs = scrubbingPositionMs
+        val activeScrubMs = scrubPreviewMs
         if (activeScrubMs != null) {
             ScrubPreviewChip(
                 positionMs = activeScrubMs,
@@ -181,23 +181,19 @@ internal fun PlayerBottomBar(
                         durationMs = durationMs,
                         bufferedPositionMs = bufferedMs,
                         chapters = chapters,
-                        isScrubbing = scrubbingPositionMs != null,
+                        isScrubbing = scrubPreviewMs != null,
                         canSeek = state.canSeek && durationMs > 0L,
                         onScrubStart = { targetMs ->
-                            scrubbingPositionMs = targetMs
-                            session.onScrubbingChanged(true)
+                            session.beginScrub(scrubOwner, targetMs)
                         },
                         onScrubMove = { targetMs ->
-                            scrubbingPositionMs = targetMs
+                            session.updateScrubPreview(scrubOwner, targetMs)
                         },
                         onScrubCommit = { targetMs ->
-                            scrubbingPositionMs = null
-                            session.onScrubbingChanged(false)
-                            session.seekTo(targetMs)
+                            session.finishScrub(scrubOwner, targetMs)
                         },
                         onScrubCancel = {
-                            scrubbingPositionMs = null
-                            session.onScrubbingChanged(false)
+                            session.finishScrub(scrubOwner, null)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -495,7 +491,7 @@ private fun PlaybackSeekBar(
 }
 
 @Composable
-private fun ScrubPreviewChip(
+internal fun ScrubPreviewChip(
     positionMs: Long,
     chapters: List<VideoChapter>,
     modifier: Modifier = Modifier,

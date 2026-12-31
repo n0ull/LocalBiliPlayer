@@ -57,6 +57,8 @@ internal class PlayerState(
         private set
     var resumeHintPositionMs by mutableStateOf<Long?>(null)
         private set
+    var scrubPreviewMs by mutableStateOf<Long?>(null)
+        private set
     var subtitles by mutableStateOf<List<SubtitleTrack>>(emptyList())
         private set
     var selectedSubtitleId by mutableStateOf<String?>(null)
@@ -191,6 +193,11 @@ internal class PlayerState(
 
     fun dismissResumeHint() {
         resumeHintPositionMs = null
+    }
+
+    /** 拖动预览由 PlayerSession 统一写入，底栏与全屏手势共用同一份状态。 */
+    fun onScrubPreviewChanged(positionMs: Long?) {
+        scrubPreviewMs = positionMs
     }
 
     fun openPanel(target: PlaybackPanel) {

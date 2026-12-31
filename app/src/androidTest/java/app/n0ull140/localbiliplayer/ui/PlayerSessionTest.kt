@@ -353,13 +353,14 @@ class PlayerSessionTest {
             assertTrue(session.ui.controlsVisible)
 
             // 拖动进度条期间控制栏不自动隐藏
-            session.onScrubbingChanged(true)
+            val scrubOwner = Any()
+            session.beginScrub(scrubOwner, 0L)
             delay(160L)
             assertTrue(session.ui.controlsVisible)
 
             // 暂停播放后结束拖动，控制栏保持常显
             session.togglePlayPause()
-            session.onScrubbingChanged(false)
+            session.finishScrub(scrubOwner, null)
             assertTrue(session.controller.shouldShowPlayButton.value)
             delay(160L)
             assertTrue(session.ui.controlsVisible)
@@ -377,6 +378,117 @@ class PlayerSessionTest {
             assertFalse(session.controller.shouldShowPlayButton.value)
             delay(160L)
             assertFalse(session.ui.controlsVisible)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun togglePlayPauseRevealsControlsWhenTheyWereHidden() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            scope = this,
+            player = FakeSessionPlayer(),
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            assertTrue(session.ui.controlsVisible)
+
+            // 控制栏自动隐藏后，全屏手势双击发起播放/暂停切换，必须把控制栏唤回
+            session.toggleControls()
+            assertFalse(session.ui.controlsVisible)
+
+            session.togglePlayPause()
+            assertTrue(session.ui.controlsVisible)
+            assertTrue(session.controller.shouldShowPlayButton.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun scrubPreviewHasSingleOwnerAndClampsToVideoDuration() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            scope = this,
+            player = FakeSessionPlayer(),
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+
+            val firstOwner = Any()
+            val secondOwner = Any()
+            session.beginScrub(firstOwner, 10_000L)
+            assertEquals(10_000L, session.ui.scrubPreviewMs)
+
+            session.updateScrubPreview(secondOwner, 20_000L)
+            assertEquals(10_000L, session.ui.scrubPreviewMs)
+            session.finishScrub(secondOwner, null)
+            assertEquals(10_000L, session.ui.scrubPreviewMs)
+
+            session.updateScrubPreview(firstOwner, 999_999L)
+            assertEquals(120_000L, session.ui.scrubPreviewMs)
+            session.finishScrub(firstOwner, null)
+            assertNull(session.ui.scrubPreviewMs)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun finishScrubWithCommitSeeksOnceAndCancelDoesNotSeek() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1")
+        val stub = FakeSessionPlayer()
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            scope = this,
+            player = stub,
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+
+            val commitOwner = Any()
+            session.beginScrub(commitOwner, 5_000L)
+            session.finishScrub(commitOwner, 30_000L)
+            assertEquals(30_000L, stub.currentPosition)
+            assertNull(session.ui.scrubPreviewMs)
+
+            val cancelOwner = Any()
+            session.beginScrub(cancelOwner, 7_000L)
+            session.finishScrub(cancelOwner, null)
+            assertEquals(30_000L, stub.currentPosition)
+            assertNull(session.ui.scrubPreviewMs)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun lockClearsActiveScrubPreview() = runBlocking {
+        val v1 = video(aid = "a_1", cid = "c_1", width = 1920, height = 1080)
+        val session = createSession(
+            initialVideo = v1,
+            initialQueue = listOf(v1),
+            scope = this,
+            player = FakeSessionPlayer(),
+        )
+        try {
+            session.start()
+            session.awaitIdle()
+            session.beginScrub(Any(), 10_000L)
+            assertEquals(10_000L, session.ui.scrubPreviewMs)
+
+            session.lock()
+            assertTrue(session.ui.locked)
+            assertNull(session.ui.scrubPreviewMs)
         } finally {
             session.close()
         }
