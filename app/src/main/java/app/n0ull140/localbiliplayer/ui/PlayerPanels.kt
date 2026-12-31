@@ -426,7 +426,7 @@ private fun SeekTimePanelContent(session: PlayerSession) {
             TextButton(
                 onClick = {
                     dismissKeyboard()
-                    session.ui.dismissPanel()
+                    session.dismissPanel()
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = Color.White.copy(alpha = 0.85f)),
             ) {
