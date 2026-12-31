@@ -61,3 +61,7 @@ Release 签名配置见 [keystore.properties.example](keystore.properties.exampl
 ## 延伸阅读
 
 准备读代码或动手修改，先看 [docs/architecture.md](docs/architecture.md) 开头的「你要改」表，再读四个包的分工、播放链路、技术取舍、容易踩的坑和当前已知问题。
+
+## 许可证
+
+MIT，详见 [LICENSE](LICENSE)。
