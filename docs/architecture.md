@@ -117,7 +117,6 @@ download/<aid>/c_<cid>/
   - **`ScanResultStore` JSON 解析分叉（`#24`）**：仍使用 `org.json`（因而测试留在 `androidTest`），与其余共用 `SimpleJsonReader` 的存储模块略有分叉，暂不单独重写。
   - 播放页内各开关按各自权威来源存放（`PlayerState`、`PlayerController`、`PlayerSession`），无共享可变状态时不强行合并为大一统配置容器，写回 `PlayerSettings` 的四项双向设置（`subtitlesEnabled`、`playbackMode`、`backgroundPlayback`、`landscapeSide`）统一由 `PlayerSession` 负责。
   - **`ListState.resolveVideoOpen` 批量预检无界并发**：点击已被外部删除的多 P / 合集主卡片（且设为自动移除）时，会并发对整组所有条目无上限扇出 `checkPlayability`。该路径低频触发，暂不提前改；后续若遇到大合集整组失效卡顿，应由 `CacheRepository` 在 `cache` 内部提供有界并发的批量预检能力，而非让 `ui` 层跨包复用 `SafCacheSource` 调度器。
-  - **`MediaSession` 通知栏封面未限解码尺寸**：`PlaybackService` 将原始 `coverUri` 交给 `MediaMetadata.artworkUri`，由 Media3 默认 `DataSourceBitmapLoader` 按原图解码；与 Coil 列表封面并列为全仓另一处封面解码入口，后续可按需配置 `maxBitmapSize` 保持封面内存管控一致。
   - **`Player` 测试伪实现重复**：`PlayerControllerTest.FakePlayer`、`PlayerControllerPlayTest.StubPlayer`、`PlayerSessionTest.FakeSessionPlayer` 三份伪实现各自维护 `Player` 回调语义（`updatePlayWhenReady`、`seekTo` 的 `onPositionDiscontinuity` 等）；当前已对齐，但仍是三份，后续新增回调需改三处。若要做深模块化，应抽共享测试夹具（B 级改造，涉及 `test` / `androidTest` source set）。
   - **计时测试依赖真实 `delay`**：`PlayerSessionTest` 的续播提示、控制栏、解锁按钮超时测试使用真实 `delay` + 固定超时，慢速 CI/真机可能抖动；后续可引入 `TestDispatcher` / 虚拟时钟（B 级改造）。
   - **`ListStateRefreshTest` 直接操作 `titleSearch`**：测试直接使用与 UI 相同的公开 Compose `TextFieldState`，未走 `ListState` 的搜索入口；当前可接受，后续若要解耦可加程序化搜索接缝。
@@ -128,7 +127,6 @@ download/<aid>/c_<cid>/
   - **seek 失败没有用户可见通道**：`seekTo`、`seekBack`、`seekForward` 失败时都是静默返回，横拖提交与底栏快进/快退无法区分成功与失败；目前保持静默，登记为限制。
   - **`ScrubPreviewChip` 跨文件复用**：从 `PlayerBottomBar` 的 private 放宽为 internal，底栏与手势层共享同一个视觉组件；后续若出现更多预览入口，可考虑抽到独立的播放预览文件。
   - **手势边界细节**：未建模 `doubleTapMinTime`（40ms）、未给反馈加 live region、旋转时靠 `pointerInput` 的 size key 重启来取消旧手势；这些见「改完怎么验证」的「手势真机手测」清单，暂不提前加复杂度。
-  - **顺带发现（只记录不修）**：`PlayerPanels.kt:429` 直接调用 `session.ui.dismissPanel()`，绕过 `PlayerSession.dismissPanel()` 的 `syncControlsLifecycle()`；与手势无关，后续可统一入口。
 
 **以后再做（当前未实现）**
 

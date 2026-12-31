@@ -17,6 +17,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -81,6 +82,7 @@ class PlaybackService : MediaSessionService() {
 
         val builder = MediaSession.Builder(this, sessionPlayer)
             .setCallback(sessionCallback)
+            .setBitmapLoader(DataSourceBitmapLoader(this, ARTWORK_MAX_DIMENSION_PX))
         createSessionActivityPendingIntent()?.let(builder::setSessionActivity)
         val session = builder.build()
         session.setSessionExtras(
@@ -356,6 +358,9 @@ internal fun resolvePlaybackMediaItems(mediaItems: List<MediaItem>): List<MediaI
 internal fun MediaItem.extractAudioUri(): Uri? =
     mediaMetadata.extras?.getString(EXTRA_AUDIO_URI)?.takeIf { it.isNotBlank() }?.toUri()
 
+// 通知大图标约 64dp，512px 已覆盖高密度锁屏；按此上限解码正方形封面约 1 MiB，避免按原图解码。
+// 列表封面仍由 Coil 的内存缓存负责。
+private const val ARTWORK_MAX_DIMENSION_PX = 512
 private const val EXTRA_AUDIO_URI = "app.n0ull140.localbiliplayer.extra.AUDIO_URI"
 internal const val EXTRA_PLATFORM_SESSION_TOKEN = "app.n0ull140.localbiliplayer.extra.PLATFORM_SESSION_TOKEN"
 internal const val ACTION_SET_PAUSE_AT_END = "app.n0ull140.localbiliplayer.action.SET_PAUSE_AT_END"
